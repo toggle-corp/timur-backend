@@ -157,7 +157,7 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
                 ),
             },
         ),
-        (_("Important dates"), {"fields": ("last_login", "date_joined")}),
+        (_("Important dates"), {"fields": ("last_login", "date_joined", "left_on")}),
     )
     add_fieldsets = (
         (

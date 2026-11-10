@@ -30,6 +30,11 @@ class User(AbstractUser):
     )
     display_picture = models.URLField(null=True, blank=True)
     department = models.PositiveSmallIntegerField(choices=Department.choices, null=True, blank=True)
+    left_on = models.DateField(
+        null=True,
+        blank=True,
+        help_text=_("Last working day of a person who left"),
+    )
 
     # TODO: This is a hacky way to exclude useres from standup slides, for better integration implement
     # support for custom teams with members & projects
