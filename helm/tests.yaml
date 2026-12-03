@@ -2,5 +2,7 @@ tests:
   alpha.yaml:
     - values/operators.yaml
     - values/alpha.yaml
+    - tests/alpha.yaml
   prod.yaml:
     - values/operators.yaml
+    - tests/prod.yaml
