@@ -70,17 +70,22 @@ Authorization: Bearer tc_timur_...
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
+| `all_time_entry:read` | Every user's time entries (`allTimeEntries`). Includes `time_entry:read`, the scope of `TimeEntryType` |
+| `all_time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `all_time_entry:read` |
+| `time_entry_audit:read` | The record of time entry batches (`timeEntryBatches`) |
 
-- A write scope includes read. On create, `x:read` is stored with every `x:write`, so the token list shows both. The scope check also treats `x:write` as `x:read`.
+`all_time_entry:read`, `all_time_entry:write` and `time_entry_audit:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md).
+
+- A write scope includes read, and `all_time_entry:read` includes `time_entry:read` (but not `time_entry:write`). Implied scopes apply transitively, so `all_time_entry:write` also includes `time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`).
-- No scope reaches other users' time entries. `timeEntries` and `allTimeEntries` return every user's entries; they are superuser only for sessions and never available to tokens.
+- `timeEntries` (paginated, every user's entries) is superuser only and never available to tokens.
 - Session only (token requests get an error):
   - token management: `myApiTokens`, `createApiToken`, `revokeApiToken`
   - session: `public.login`, `public.logout`, `me.loginExpire`
   - daily standup: `dailyStandup` and all standup types
-  - all users' time entries: `timeEntries`, `allTimeEntries`
+  - paginated time entries of all users: `timeEntries`
 - Session requests have no scope checks.
 
 ### Enforcement
