@@ -1,8 +1,9 @@
 import typing
 
+import reversion
 from admin_auto_filters.filters import AutocompleteFilterFactory
 from django.contrib import admin, messages
-from django.db import models
+from django.db import models, transaction
 from django.http import HttpRequest
 from django.utils.translation import ngettext
 from djangoql.admin import DjangoQLSearchMixin
@@ -69,9 +70,24 @@ class TaskAdmin(VersionAdmin, UserResourceAdmin):
 
 
 # Time Entry ----------------------------------------------------
+def set_billable(request, queryset, is_billable: bool) -> int:
+    """
+    Save each changed entry inside one revision, so the change shows in the entry's history
+    """
+    updated = 0
+    with transaction.atomic(), reversion.create_revision():
+        reversion.set_user(request.user)
+        reversion.set_comment("Marked as billable" if is_billable else "Marked as non-billable")
+        for time_entry in queryset.exclude(is_billable=is_billable):
+            time_entry.is_billable = is_billable
+            time_entry.save(update_fields=("is_billable",))
+            updated += 1
+    return updated
+
+
 @admin.action(description="Mark time entries as non-billable")
 def flag_as_non_billable(modeladmin, request, queryset):
-    updated = queryset.update(is_billable=False)
+    updated = set_billable(request, queryset, False)
     modeladmin.message_user(
         request,
         ngettext(
@@ -86,7 +102,7 @@ def flag_as_non_billable(modeladmin, request, queryset):
 
 @admin.action(description="Mark time entries as billable")
 def flag_as_billable(modeladmin, request, queryset):
-    updated = queryset.update(is_billable=True)
+    updated = set_billable(request, queryset, True)
     modeladmin.message_user(
         request,
         ngettext(
@@ -100,7 +116,7 @@ def flag_as_billable(modeladmin, request, queryset):
 
 
 @admin.register(TimeEntry)
-class TimeEntryAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
     list_filter = (
         ("date", DateRangeQuickSelectListFilterBuilder()),
         "type",
