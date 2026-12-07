@@ -16,6 +16,7 @@ from apps.journal import mutations as journal_mutations
 from apps.journal import queries as journal_queries
 from apps.project import queries as project_queries
 from apps.standup import queries as standup_queries
+from apps.track import batch_mutations as track_batch_mutations
 from apps.track import mutations as track_mutations
 from apps.track import queries as track_queries
 from apps.user import mutations as user_mutations
@@ -87,6 +88,7 @@ class PublicMutation(
 @strawberry.type
 class PrivateMutation(
     track_mutations.PrivateMutation,
+    track_batch_mutations.PrivateMutation,
     journal_mutations.PrivateMutation,
     api_token_mutations.PrivateMutation,
 ):

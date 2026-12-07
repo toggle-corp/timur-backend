@@ -10,8 +10,9 @@ from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
 from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
+from apps.slack_availability.admin import SuperuserOnlyAdminMixin
 
-from .models import Contract, Task, TimeEntry
+from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 
 
 class ContractTaskInline(UserResourceTabularInline):
@@ -172,3 +173,67 @@ class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
         if text is None or len(text) < 100:
             return text
         return text[:100] + "..."
+
+
+# Time Entry Batch ----------------------------------------------
+class TimeEntryBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
+    model = TimeEntryBatchItem
+    fields = ("index", "action", "time_entry_id", "user", "before", "after")
+    readonly_fields = fields
+    ordering = ("index",)
+    extra = 0
+
+
+@admin.register(TimeEntryBatch)
+class TimeEntryBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "id",
+        "actor",
+        "get_state",
+        "auth_method",
+        "api_token_name",
+        "client_label",
+        "get_item_count",
+        "created_at",
+        "applied_at",
+    )
+    list_filter = (
+        ("created_at", DateRangeQuickSelectListFilterBuilder()),
+        AutocompleteFilterFactory("Actor", "actor"),
+        AutocompleteFilterFactory("Affected user", "items__user"),
+        "state",
+        "auth_method",
+    )
+    fields = (
+        "actor",
+        "auth_method",
+        "api_token",
+        "api_token_name",
+        "ip_address",
+        "reason",
+        "client_label",
+        "state",
+        "failure",
+        "created_at",
+        "applied_at",
+        "applied_auth_method",
+        "applied_api_token",
+        "applied_api_token_name",
+        "applied_ip",
+    )
+    readonly_fields = fields
+    inlines = (TimeEntryBatchItemInline,)
+
+    @typing.override
+    def get_queryset(self, request: HttpRequest) -> models.QuerySet[TimeEntryBatch]:
+        return (
+            super().get_queryset(request).select_related("actor").annotate(item_count=models.Count("items", distinct=True))
+        )
+
+    @admin.display(description="State", ordering="state")
+    def get_state(self, obj: TimeEntryBatch):
+        return obj.get_state().label
+
+    @admin.display(description="Items", ordering="item_count")
+    def get_item_count(self, obj):
+        return obj.item_count

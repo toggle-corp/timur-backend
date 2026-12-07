@@ -5,7 +5,7 @@ from reversion.models import Version
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import TimeEntry
+from apps.track.models import TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 
@@ -90,3 +90,72 @@ class TestTimeEntryAdmin(TestCase):
         billable.refresh_from_db()
         assert billable.is_billable is True
         assert [version.field_dict["is_billable"] for version in self.versions(billable)] == [False, True]
+
+
+class TestTimeEntryBatchAdmin(TestCase):
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.superuser = UserFactory.create(is_staff=True, is_superuser=True)
+        user = UserFactory.create()
+        ur_kwargs = dict(created_by=user, modified_by=user)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(**ur_kwargs),
+            contractor=ContractorFactory.create(**ur_kwargs),
+            **ur_kwargs,
+        )
+        task = TaskFactory.create(contract=ContractFactory.create(project=project, **ur_kwargs), **ur_kwargs)
+        self.batch = TimeEntryBatch.objects.create(
+            actor=self.superuser,
+            auth_method=TimeEntryBatch.AuthMethod.SESSION,
+            reason="Reallocation",
+        )
+        TimeEntryBatchItem.objects.create(
+            batch=self.batch,
+            index=0,
+            action=TimeEntryBatchItem.Action.CREATE,
+            user=user,
+            after={"task": str(task.pk)},
+        )
+
+    def test_superuser_can_view_read_only(self):
+        self.client.force_login(self.superuser)
+        changelist_url = reverse("admin:track_timeentrybatch_changelist")
+        assert self.client.get(changelist_url).status_code == 200
+        user_id = self.batch.items.get().user_id
+        for params in [
+            {"actor": self.superuser.pk},
+            {"items__user": user_id},
+            {"state": TimeEntryBatch.State.PLANNED},
+        ]:
+            response = self.client.get(changelist_url, params)
+            assert response.status_code == 200
+            assert response.context["cl"].result_count == 1
+        assert self.client.get(reverse("admin:track_timeentrybatch_change", args=[self.batch.pk])).status_code == 200
+        assert self.client.get(reverse("admin:track_timeentrybatch_add")).status_code == 403
+
+    def test_item_count_with_affected_user_filter(self):
+        user = self.batch.items.get().user
+        other_user = UserFactory.create()
+        for index, item_user in [(1, user), (2, other_user)]:
+            TimeEntryBatchItem.objects.create(
+                batch=self.batch,
+                index=index,
+                action=TimeEntryBatchItem.Action.DELETE,
+                time_entry_id=index,
+                user=item_user,
+            )
+        self.client.force_login(self.superuser)
+        changelist_url = reverse("admin:track_timeentrybatch_changelist")
+        for params in [{}, {"items__user": user.pk}, {"items__user": other_user.pk}]:
+            response = self.client.get(changelist_url, params)
+            assert response.status_code == 200
+            assert [batch.item_count for batch in response.context["cl"].result_list] == [3], params
+
+    def test_staff_without_superuser_cannot_view(self):
+        from django.contrib.auth.models import Permission
+
+        staff = UserFactory.create(is_staff=True)
+        staff.user_permissions.add(*Permission.objects.filter(content_type__app_label="track"))
+        self.client.force_login(staff)
+        assert self.client.get(reverse("admin:track_timeentrybatch_changelist")).status_code == 403

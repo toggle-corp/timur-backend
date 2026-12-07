@@ -373,18 +373,20 @@ class TestAllTimeEntriesScope(ScopeTestCase):
     def test_needs_all_time_entry_read(self):
         content = self.token_query(self.ALL_TIME_ENTRIES, [S.TIME_ENTRY_READ])
         assert self.error_messages(content) == {"missing scope: all_time_entry:read"}
-        content = self.token_query(self.ALL_TIME_ENTRIES, [S.ALL_TIME_ENTRY_READ])
-        assert "errors" not in content, content
-        assert content["data"]["private"]["allTimeEntries"] == [{"id": self.gID(self.time_entry.pk)}]
+        for scopes in ([S.ALL_TIME_ENTRY_READ], [S.ALL_TIME_ENTRY_WRITE]):
+            content = self.token_query(self.ALL_TIME_ENTRIES, scopes)
+            assert "errors" not in content, (scopes, content)
+            assert content["data"]["private"]["allTimeEntries"] == [{"id": self.gID(self.time_entry.pk)}]
 
     def test_does_not_grant_own_time_entry_write(self):
         count = TimeEntry.objects.count()
-        content = self.token_query(
-            TestMutationScopes.CREATE_TIME_ENTRY,
-            [S.ALL_TIME_ENTRY_READ],
-            variables=self._time_entry_variables(),
-        )
-        assert self.error_messages(content) == {"missing scope: time_entry:write"}, content
+        for scopes in ([S.ALL_TIME_ENTRY_READ], [S.ALL_TIME_ENTRY_WRITE]):
+            content = self.token_query(
+                TestMutationScopes.CREATE_TIME_ENTRY,
+                scopes,
+                variables=self._time_entry_variables(),
+            )
+            assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
         assert TimeEntry.objects.count() == count
 
     def test_needs_permission(self):
@@ -398,8 +400,13 @@ class TestImpliedScopes(TestCase):
     def test_write_implies_read(self):
         assert with_implied_scopes(["journal:write", "event:read"]) == {"journal:write", "journal:read", "event:read"}
 
-    def test_all_time_entry_read_implies_time_entry_read(self):
+    def test_all_time_entry_scopes_imply_time_entry_read(self):
         assert with_implied_scopes(["all_time_entry:read"]) == {"all_time_entry:read", "time_entry:read"}
+        assert with_implied_scopes(["all_time_entry:write"]) == {
+            "all_time_entry:write",
+            "all_time_entry:read",
+            "time_entry:read",
+        }
 
 
 class TestSessionOnlyFields(ScopeTestCase):
