@@ -99,3 +99,30 @@ class TimeEntryFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}task__contract": value})
+
+    @strawberry_django.filter_field
+    def projects(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__contract__project__in": value})
+
+    @strawberry_django.filter_field
+    def contracts(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__contract__in": value})
+
+    @strawberry_django.filter_field
+    def tasks(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__in": value})

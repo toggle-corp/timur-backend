@@ -78,6 +78,7 @@ class TestMyApiTokens(TestCase):
             "PROJECT_READ",
             "USER_READ",
             "EVENT_READ",
+            "ALL_TIME_ENTRY_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
         resources = {item["key"]: (item["resource"], item["action"], item["resourceLabel"]) for item in items}
@@ -89,6 +90,7 @@ class TestMyApiTokens(TestCase):
             "PROJECT_READ": ("project", "read", "Projects"),
             "USER_READ": ("user", "read", "Users"),
             "EVENT_READ": ("event", "read", "Events"),
+            "ALL_TIME_ENTRY_READ": ("all_time_entry", "read", "All users' time entries"),
         }
 
     def test_other_enums_have_no_extra_fields(self):

@@ -58,7 +58,9 @@ class TestErrorMasking(TestCase):
         assert messages == ["Date range can be at most 366 days."]
 
     def test_permission_errors_keep_text(self):
-        assert self._messages("query { private { timeEntries { count } } }") == ["Only superusers can access this"]
+        assert self._messages("query { private { timeEntries { count } } }") == [
+            "Only users who can manage all time entries can access this",
+        ]
         self.logout()
         assert self._messages("query { private { id } }") == ["User is not authenticated"]
 

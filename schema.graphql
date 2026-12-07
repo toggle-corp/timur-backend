@@ -12,6 +12,7 @@ enum ApiTokenScopeEnum {
   PROJECT_READ
   USER_READ
   EVENT_READ
+  ALL_TIME_ENTRY_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -558,7 +559,9 @@ type PrivateQuery {
   contracts(filters: ContractFilter, order: ContractOrder, pagination: OffsetPaginationInput): ContractTypeCountList!
   tasks(filters: TaskFilter, order: TaskOrder, pagination: OffsetPaginationInput): TaskTypeCountList!
 
-  """Time entries of all users. Superusers only."""
+  """
+  Time entries of all users. Superusers and users who can manage all time entries only.
+  """
   timeEntries(filters: TimeEntryFilter, order: TimeEntryOrder, pagination: OffsetPaginationInput): TimeEntryTypeCountList!
 
   """Return all UnArchived contracts"""
@@ -568,7 +571,9 @@ type PrivateQuery {
   allActiveTasks: [TaskType!]!
   myTimeEntries(date: Date!): [TimeEntryType!]!
 
-  """Time entries of all users. Superusers only."""
+  """
+  Time entries of all users. Superusers and users who can manage all time entries only.
+  """
   allTimeEntries(filters: TimeEntryFilter!): [TimeEntryType!]!
 
   """
@@ -800,6 +805,9 @@ input TimeEntryFilter {
   statuses: [TimeEntryStatusEnum!]
   project: ID
   contract: ID
+  projects: [ID!]
+  contracts: [ID!]
+  tasks: [ID!]
 }
 
 input TimeEntryOrder {
