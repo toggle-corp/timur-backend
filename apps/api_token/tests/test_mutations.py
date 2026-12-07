@@ -168,6 +168,16 @@ class TestCreateApiToken(TestCase):
             "TIME_ENTRY_WRITE",
         ]
 
+    def test_all_time_entry_write_adds_implied_scopes(self):
+        self.force_login(self.user)
+        response = self._create(name="manager", scopes=["ALL_TIME_ENTRY_WRITE"])
+        assert response["ok"] is True
+        assert sorted(response["result"]["token"]["scopes"]) == [
+            "ALL_TIME_ENTRY_READ",
+            "ALL_TIME_ENTRY_WRITE",
+            "TIME_ENTRY_READ",
+        ]
+
     def test_name_length_and_blank(self):
         self.force_login(self.user)
         for name in ["x" * 101, "   ", ""]:

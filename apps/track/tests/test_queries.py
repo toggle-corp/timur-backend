@@ -1,5 +1,7 @@
 import typing
 
+from django.contrib.auth.models import Permission
+
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import TimeEntry
@@ -248,7 +250,8 @@ class TestEntryQuery(TestCase):
 
 class TestAllUsersTimeEntriesQuery(TestCase):
     """
-    `timeEntries` and `allTimeEntries` return every user's entries, so they are superuser only.
+    `timeEntries` and `allTimeEntries` return every user's entries.
+    `timeEntries` is superuser only, `allTimeEntries` is also open to users who can manage all time entries.
     """
 
     TIME_ENTRIES = """
@@ -280,37 +283,72 @@ class TestAllUsersTimeEntriesQuery(TestCase):
         super().setUpClass()
         cls.user = UserFactory.create()
         cls.superuser = UserFactory.create(is_superuser=True)
+        cls.manager = UserFactory.create()
+        cls.manager.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
         ur_kwargs = dict(created_by=cls.user, modified_by=cls.user)
-        project = ProjectFactory.create(
-            project_client=ClientFactory.create(**ur_kwargs),
-            contractor=ContractorFactory.create(**ur_kwargs),
-            **ur_kwargs,
-        )
-        task = TaskFactory.create(contract=ContractFactory.create(project=project, **ur_kwargs), **ur_kwargs)
+        cls.projects = [
+            ProjectFactory.create(
+                project_client=ClientFactory.create(**ur_kwargs),
+                contractor=ContractorFactory.create(**ur_kwargs),
+                **ur_kwargs,
+            )
+            for _ in range(2)
+        ]
+        cls.contracts = [ContractFactory.create(project=project, **ur_kwargs) for project in cls.projects]
+        cls.tasks = [TaskFactory.create(contract=contract, **ur_kwargs) for contract in cls.contracts]
         cls.time_entries = [
-            TimeEntryFactory.create(user=cls.user, task=task, date="2024-01-10"),
-            TimeEntryFactory.create(user=cls.superuser, task=task, date="2024-01-10"),
+            TimeEntryFactory.create(user=cls.user, task=cls.tasks[0], date="2024-01-10"),
+            TimeEntryFactory.create(user=cls.superuser, task=cls.tasks[0], date="2024-01-10"),
+            TimeEntryFactory.create(user=cls.manager, task=cls.tasks[1], date="2024-01-12"),
         ]
 
-    def _queries(self):
-        return [
+    def _all_time_entry_ids(self, filters: dict) -> set[str | None]:
+        content = self.query_check(self.ALL_TIME_ENTRIES, variables={"filters": filters})
+        return {item["id"] for item in content["data"]["private"]["allTimeEntries"]}
+
+    def _ids(self, *indexes: int) -> set[str | None]:
+        return {self.gID(self.time_entries[index].pk) for index in indexes}
+
+    def test_denied_for_other_users(self):
+        self.force_login(self.user)
+        for query, variables in [
             (self.TIME_ENTRIES, None),
             (self.ALL_TIME_ENTRIES, {"filters": {}}),
-        ]
-
-    def test_denied_for_non_superusers(self):
-        self.force_login(self.user)
-        for query, variables in self._queries():
+        ]:
             content = self.query_check(query, variables=variables, assert_errors=True)
             assert content["data"] is None
-            assert [error["message"] for error in content["errors"]] == ["Only superusers can access this"]
+        assert [
+            error["message"]
+            for error in self.query_check(self.ALL_TIME_ENTRIES, variables={"filters": {}}, assert_errors=True)["errors"]
+        ] == ["Only users who can manage all time entries can access this"]
 
-    def test_allowed_for_superusers(self):
+    def test_time_entries_superuser_only(self):
+        self.force_login(self.manager)
+        content = self.query_check(self.TIME_ENTRIES, assert_errors=True)
+        assert [error["message"] for error in content["errors"]] == ["Only superusers can access this"]
         self.force_login(self.superuser)
         content = self.query_check(self.TIME_ENTRIES)
-        assert content["data"]["private"]["timeEntries"]["count"] == 2
-        content = self.query_check(self.ALL_TIME_ENTRIES, variables={"filters": {}})
-        assert len(content["data"]["private"]["allTimeEntries"]) == 2
+        assert content["data"]["private"]["timeEntries"]["count"] == 3
+
+    def test_all_time_entries_allowed_for_superusers_and_managers(self):
+        for user in (self.superuser, self.manager):
+            self.force_login(user)
+            assert self._all_time_entry_ids({}) == self._ids(0, 1, 2)
+
+    def test_all_time_entries_filters(self):
+        self.force_login(self.manager)
+        assert self._all_time_entry_ids({"users": [self.gID(self.user.pk), self.gID(self.manager.pk)]}) == self._ids(0, 2)
+        assert self._all_time_entry_ids({"projects": [self.gID(self.projects[1].pk)]}) == self._ids(2)
+        assert self._all_time_entry_ids({"contracts": [self.gID(self.contracts[0].pk)]}) == self._ids(0, 1)
+        assert self._all_time_entry_ids({"tasks": [self.gID(self.tasks[1].pk)]}) == self._ids(2)
+        assert self._all_time_entry_ids({"date": {"range": {"start": "2024-01-11", "end": "2024-01-31"}}}) == self._ids(2)
+        assert self._all_time_entry_ids({"date": {"gte": "2024-01-01", "lte": "2024-01-10"}}) == self._ids(0, 1)
+        assert (
+            self._all_time_entry_ids(
+                {"users": [self.gID(self.user.pk)], "tasks": [self.gID(self.tasks[1].pk)]},
+            )
+            == set()
+        )
 
 
 class TestDailySummaryQuery(TestCase):

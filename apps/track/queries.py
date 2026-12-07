@@ -14,9 +14,10 @@ from utils.strawberry.paginations import CountList, pagination_field
 
 # from .models import TimeEntry
 # from .enums import TimeEntryDateFilterEnum
-from .filters import ContractFilter, TaskFilter, TimeEntryFilter
-from .orders import ContractOrder, TaskOrder, TimeEntryOrder
-from .types import ContractType, DailySummaryType, TaskType, TimeEntryType
+from .filters import ContractFilter, TaskFilter, TimeEntryBatchFilter, TimeEntryFilter
+from .orders import ContractOrder, TaskOrder, TimeEntryBatchOrder, TimeEntryOrder
+from .permissions import time_entry_managers_only
+from .types import ContractType, DailySummaryType, TaskType, TimeEntryBatchType, TimeEntryType
 
 # from django.db import models
 
@@ -69,6 +70,15 @@ class PrivateQuery:
         metadata=field_scope(ScopeTag.SESSION_ONLY),
     )
 
+    time_entry_batches: CountList[TimeEntryBatchType] = pagination_field(
+        pagination=True,
+        filters=TimeEntryBatchFilter,
+        order=TimeEntryBatchOrder,
+        description="Bulk time entry batches of all users. Superusers and users who can manage all time entries only.",
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
+    )
+
     # Unbounded ----------------------------
     @strawberry_django.field(description="Return all UnArchived contracts", metadata=field_scope(ApiTokenScope.PROJECT_READ))
     async def all_active_contracts(self, info: Info) -> list[ContractType]:
@@ -93,9 +103,9 @@ class PrivateQuery:
         return [time_entry async for time_entry in qs]
 
     @strawberry_django.field(
-        description="Time entries of all users. Superusers only.",
-        extensions=[superuser_only()],
-        metadata=field_scope(ScopeTag.SESSION_ONLY),
+        description="Time entries of all users. Superusers and users who can manage all time entries only.",
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_READ),
     )
     async def all_time_entries(
         self,

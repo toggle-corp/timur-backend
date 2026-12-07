@@ -1,3 +1,5 @@
+directive @oneOf on INPUT_OBJECT
+
 input ApiTokenCreateInput {
   name: String!
   scopes: [ApiTokenScopeEnum!]!
@@ -12,6 +14,9 @@ enum ApiTokenScopeEnum {
   PROJECT_READ
   USER_READ
   EVENT_READ
+  ALL_TIME_ENTRY_READ
+  ALL_TIME_ENTRY_WRITE
+  TIME_ENTRY_AUDIT_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -43,6 +48,10 @@ type AppEnumCollection {
   UserDepartment: [AppEnumCollectionUserDepartment!]!
   TimeEntryType: [AppEnumCollectionTimeEntryType!]!
   TimeEntryStatus: [AppEnumCollectionTimeEntryStatus!]!
+  TimeEntryBatchState: [AppEnumCollectionTimeEntryBatchState!]!
+  TimeEntryBatchAuthMethod: [AppEnumCollectionTimeEntryBatchAuthMethod!]!
+  TimeEntryBatchAppliedAuthMethod: [AppEnumCollectionTimeEntryBatchAppliedAuthMethod!]!
+  TimeEntryBatchItemAction: [AppEnumCollectionTimeEntryBatchItemAction!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
@@ -76,6 +85,26 @@ type AppEnumCollectionJournalLeaveType {
 
 type AppEnumCollectionJournalWfhType {
   key: JournalWorkFromHomeTypeEnum!
+  label: String!
+}
+
+type AppEnumCollectionTimeEntryBatchAppliedAuthMethod {
+  key: TimeEntryBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionTimeEntryBatchAuthMethod {
+  key: TimeEntryBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionTimeEntryBatchItemAction {
+  key: TimeEntryBatchItemActionEnum!
+  label: String!
+}
+
+type AppEnumCollectionTimeEntryBatchState {
+  key: TimeEntryBatchStateEnum!
   label: String!
 }
 
@@ -334,6 +363,52 @@ input DateRangeLookup {
 """Date with time (isoformat)"""
 scalar DateTime
 
+input DatetimeDatetimeFilterLookup {
+  """Exact match. Filter will be skipped on `null` value"""
+  exact: DateTime
+
+  """Assignment test. Filter will be skipped on `null` value"""
+  isNull: Boolean
+
+  """
+  Exact match of items in a given list. Filter will be skipped on `null` value
+  """
+  inList: [DateTime!]
+
+  """Greater than. Filter will be skipped on `null` value"""
+  gt: DateTime
+
+  """Greater than or equal to. Filter will be skipped on `null` value"""
+  gte: DateTime
+
+  """Less than. Filter will be skipped on `null` value"""
+  lt: DateTime
+
+  """Less than or equal to. Filter will be skipped on `null` value"""
+  lte: DateTime
+
+  """Inclusive range test (between)"""
+  range: DatetimeRangeLookup
+  year: IntComparisonFilterLookup
+  month: IntComparisonFilterLookup
+  day: IntComparisonFilterLookup
+  weekDay: IntComparisonFilterLookup
+  isoWeekDay: IntComparisonFilterLookup
+  week: IntComparisonFilterLookup
+  isoYear: IntComparisonFilterLookup
+  quarter: IntComparisonFilterLookup
+  hour: IntComparisonFilterLookup
+  minute: IntComparisonFilterLookup
+  second: IntComparisonFilterLookup
+  date: IntComparisonFilterLookup
+  time: IntComparisonFilterLookup
+}
+
+input DatetimeRangeLookup {
+  start: DateTime = null
+  end: DateTime = null
+}
+
 input DeadlineFilter {
   id: IDBaseFilterLookup
   endDate: DateDateFilterLookup
@@ -421,6 +496,11 @@ enum EventTypeEnum {
   RETREAT
   MISC
 }
+
+"""
+The GenericScalar scalar type represents a generic GraphQL scalar value that could be: List or Object.
+"""
+scalar GenericScalar
 
 input IDBaseFilterLookup {
   """Exact match. Filter will be skipped on `null` value"""
@@ -538,6 +618,19 @@ type PrivateMutation {
   updateTimeEntry(id: ID!, data: TimeEntryUpdateInput!): TimeEntryTypeMutationResponseType!
   bulkTimeEntry(items: [TimeEntryBulkCreateInput!] = [], deleteIds: [ID!] = []): TimeEntryTypeBulkMutationResponseType!
   cudTimeEntry(createItems: [TimeEntryBulkCreateInput!] = [], updateItems: [TimeEntryBulkUpdateInput!] = [], deleteIds: [ID!] = []): TimeEntryTypeCudMutationResponseType!
+
+  """
+  Validate changes to the time entries of any user and store them as a planned batch
+  """
+  planTimeEntryBatch(data: TimeEntryBatchPlanInput!): TimeEntryBatchMutationResponseType!
+
+  """
+  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it
+  """
+  applyTimeEntryBatch(id: ID!): TimeEntryBatchMutationResponseType!
+
+  """Discard a planned batch. Only the user who planned it can discard it"""
+  discardTimeEntryBatch(id: ID!): TimeEntryBatchMutationResponseType!
   updateJournal(date: Date!, data: JournalUpdateInput!): JournalTypeMutationResponseType!
   createApiToken(data: ApiTokenCreateInput!): CreatedApiTokenTypeMutationResponseType!
   revokeApiToken(id: ID!): ApiTokenTypeMutationResponseType!
@@ -561,6 +654,11 @@ type PrivateQuery {
   """Time entries of all users. Superusers only."""
   timeEntries(filters: TimeEntryFilter, order: TimeEntryOrder, pagination: OffsetPaginationInput): TimeEntryTypeCountList!
 
+  """
+  Bulk time entry batches of all users. Superusers and users who can manage all time entries only.
+  """
+  timeEntryBatches(filters: TimeEntryBatchFilter, order: TimeEntryBatchOrder, pagination: OffsetPaginationInput): TimeEntryBatchTypeCountList!
+
   """Return all UnArchived contracts"""
   allActiveContracts: [ContractType!]!
 
@@ -568,7 +666,9 @@ type PrivateQuery {
   allActiveTasks: [TaskType!]!
   myTimeEntries(date: Date!): [TimeEntryType!]!
 
-  """Time entries of all users. Superusers only."""
+  """
+  Time entries of all users. Superusers and users who can manage all time entries only.
+  """
   allTimeEntries(filters: TimeEntryFilter!): [TimeEntryType!]!
 
   """
@@ -745,6 +845,158 @@ scalar Time
 """The `TimeDuration` scalar type represents Duration values in minutes"""
 scalar TimeDuration
 
+enum TimeEntryBatchAuthMethodEnum {
+  SESSION
+  API_TOKEN
+}
+
+input TimeEntryBatchCreateInput {
+  user: ID!
+  task: ID!
+  date: Date!
+  status: TimeEntryStatusEnum!
+  clientId: ID!
+  type: TimeEntryTypeEnum
+  description: String
+  duration: TimeDuration
+  startTime: Time
+}
+
+type TimeEntryBatchCreatedEntryType {
+  clientId: String!
+  id: ID!
+}
+
+input TimeEntryBatchDeleteInput {
+  id: ID!
+}
+
+type TimeEntryBatchErrorType {
+  """Position of the item in the batch. Empty for batch errors."""
+  index: Int
+  field: String!
+  messages: [String!]!
+}
+
+input TimeEntryBatchFilter {
+  id: IDBaseFilterLookup
+  createdAt: DatetimeDatetimeFilterLookup
+  AND: TimeEntryBatchFilter
+  OR: TimeEntryBatchFilter
+  NOT: TimeEntryBatchFilter
+  DISTINCT: Boolean
+  actors: [ID!]
+  affectedUsers: [ID!]
+  states: [TimeEntryBatchStateEnum!]
+}
+
+enum TimeEntryBatchItemActionEnum {
+  CREATE
+  UPDATE
+  DELETE
+}
+
+"""One change. Set exactly one of create, update or delete."""
+input TimeEntryBatchItemInput @oneOf {
+  create: TimeEntryBatchCreateInput
+  update: TimeEntryBatchUpdateInput
+  delete: TimeEntryBatchDeleteInput
+}
+
+type TimeEntryBatchItemType {
+  id: ID!
+  index: Int!
+  timeEntryId: ID
+  userId: ID!
+  before: GenericScalar
+  after: GenericScalar
+  action: TimeEntryBatchItemActionEnum!
+  actionDisplay: String!
+
+  """Owner of the time entry"""
+  user: UserType!
+}
+
+type TimeEntryBatchMutationResponseType {
+  ok: Boolean!
+  errors: [TimeEntryBatchErrorType!]!
+  result: TimeEntryBatchType
+}
+
+input TimeEntryBatchOrder {
+  id: Ordering
+  createdAt: Ordering
+}
+
+input TimeEntryBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [TimeEntryBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+enum TimeEntryBatchStateEnum {
+  PLANNED
+  APPLIED
+  DISCARDED
+  EXPIRED
+  FAILED
+}
+
+type TimeEntryBatchType {
+  id: ID!
+  actorId: ID!
+  apiTokenId: ID
+  ipAddress: String
+  appliedApiTokenId: ID
+  appliedIp: String
+  createdAt: DateTime!
+  appliedAt: DateTime
+  authMethod: TimeEntryBatchAuthMethodEnum!
+  authMethodDisplay: String!
+  appliedAuthMethod: TimeEntryBatchAuthMethodEnum
+  appliedAuthMethodDisplay: String
+  apiTokenName: String
+  appliedApiTokenName: String
+  reason: String!
+  clientLabel: String
+
+  """A planned batch past its expiry is shown as EXPIRED"""
+  state: TimeEntryBatchStateEnum!
+  expiresAt: DateTime!
+
+  """Errors that failed the apply"""
+  failure: [TimeEntryBatchErrorType!]
+
+  """User who planned the batch"""
+  actor: UserType!
+  items: [TimeEntryBatchItemType!]!
+
+  """Ids of the entries created by an applied batch, by client id"""
+  createdEntries: [TimeEntryBatchCreatedEntryType!]!
+}
+
+type TimeEntryBatchTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [TimeEntryBatchType!]!
+}
+
+input TimeEntryBatchUpdateInput {
+  id: ID!
+  task: ID
+  date: Date
+  type: TimeEntryTypeEnum
+  description: String
+  status: TimeEntryStatusEnum
+  duration: TimeDuration
+  startTime: Time
+}
+
 input TimeEntryBulkCreateInput {
   task: ID!
   date: Date!
@@ -800,6 +1052,9 @@ input TimeEntryFilter {
   statuses: [TimeEntryStatusEnum!]
   project: ID
   contract: ID
+  projects: [ID!]
+  contracts: [ID!]
+  tasks: [ID!]
 }
 
 input TimeEntryOrder {

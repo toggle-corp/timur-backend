@@ -1,4 +1,5 @@
 import typing
+from collections import defaultdict
 
 from asgiref.sync import sync_to_async
 from django.db import models
@@ -7,10 +8,10 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import Contract, Task
+from .models import Contract, Task, TimeEntryBatchItem
 
 if typing.TYPE_CHECKING:
-    from .types import ContractType, TaskType
+    from .types import ContractType, TaskType, TimeEntryBatchItemType
 
 
 def load_task(keys: list[int]) -> list["TaskType"]:
@@ -37,6 +38,13 @@ def load_total_tasks_estimated_hours_by_contract(keys: list[int]) -> list[float]
     return [_map.get(key, 0) for key in keys]
 
 
+def load_time_entry_batch_items(keys: list[int]) -> list[list["TimeEntryBatchItemType"]]:
+    items_by_batch: dict[int, list[TimeEntryBatchItem]] = defaultdict(list)
+    for item in TimeEntryBatchItem.objects.filter(batch__in=keys).order_by("batch", "index"):
+        items_by_batch[item.batch_id].append(item)
+    return [items_by_batch[key] for key in keys]  # type: ignore[reportReturnType]
+
+
 class TrackDataLoader:
     @cached_property
     def load_task(self):
@@ -49,3 +57,7 @@ class TrackDataLoader:
     @cached_property
     def load_total_tasks_estimated_hours_by_contract(self):
         return DataLoader(load_fn=sync_to_async(load_total_tasks_estimated_hours_by_contract))
+
+    @cached_property
+    def load_time_entry_batch_items(self):
+        return DataLoader(load_fn=sync_to_async(load_time_entry_batch_items))

@@ -1,12 +1,17 @@
+import datetime
 import typing
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from apps.api_token.models import ApiToken
 from apps.common.models import NotArchivedFilterIndex, UserResource
 from apps.project.models import Project
 from apps.user.models import User
+
+MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
 
 
 # TODO: Move this to project?
@@ -117,6 +122,9 @@ class TimeEntry(models.Model):
     class Meta:  # type: ignore[reportIncompatibleVariab]
         verbose_name = _("time entry")
         verbose_name_plural = _("time entries")
+        permissions = [
+            ("manage_all_time_entries", _("Can read and change the time entries of all users through the API")),
+        ]
 
     @typing.override
     def __str__(self):
@@ -137,3 +145,152 @@ class TimeEntry(models.Model):
             and self.duration_adjustment + self.duration < 0
         ):
             raise ValidationError(_("Duration adjustment shouldn't generate negative duration"))
+
+
+class TimeEntryBatch(models.Model):
+    """
+    A set of time entry changes planned by a user who can manage all time entries, applied in one transaction
+    """
+
+    MAX_ITEMS = 1000
+    CLIENT_LABEL_MAX_LENGTH = 255
+    EXPIRES_AFTER = datetime.timedelta(hours=24)
+
+    class State(models.IntegerChoices):
+        PLANNED = 1, _("Planned")
+        APPLIED = 2, _("Applied")
+        DISCARDED = 3, _("Discarded")
+        EXPIRED = 4, _("Expired")
+        FAILED = 5, _("Failed")
+
+    class AuthMethod(models.IntegerChoices):
+        SESSION = 1, _("Session")
+        API_TOKEN = 2, _("API token")
+
+    actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    auth_method = models.PositiveSmallIntegerField(choices=AuthMethod.choices)
+    api_token = models.ForeignKey(
+        ApiToken,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("Token used to plan the batch"),
+    )
+    api_token_name = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text=_("Name of the token when the batch was planned"),
+    )
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    reason = models.TextField()
+    client_label = models.CharField(max_length=CLIENT_LABEL_MAX_LENGTH, blank=True)
+    state = models.PositiveSmallIntegerField(choices=State.choices, default=State.PLANNED)
+    failure = models.JSONField(
+        null=True,
+        blank=True,
+        help_text=_("Errors that failed the apply: a list of {index, field, messages}"),
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    applied_auth_method = models.PositiveSmallIntegerField(
+        choices=AuthMethod.choices,
+        null=True,
+        blank=True,
+        help_text=_("Auth method of the apply attempt, set for applied and failed batches"),
+    )
+    applied_api_token = models.ForeignKey(
+        ApiToken,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("Token used to apply the batch"),
+    )
+    applied_api_token_name = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text=_("Name of the token when the batch was applied"),
+    )
+    applied_ip = models.GenericIPAddressField(
+        null=True,
+        blank=True,
+        help_text=_("Client IP of the apply attempt"),
+    )
+
+    # Typing
+    id: int
+    pk: int
+    actor_id: int
+    api_token_id: int | None
+    applied_api_token_id: int | None
+    items: models.QuerySet["TimeEntryBatchItem"]
+    get_state_display: typing.Callable[..., str]
+
+    class Meta:  # type: ignore[reportIncompatibleVariableOverride]
+        ordering = ["-id"]
+        verbose_name = _("time entry batch")
+        verbose_name_plural = _("time entry batches")
+
+    @typing.override
+    def __str__(self):
+        return f"{self.pk} ({self.get_state_display()})"
+
+    @property
+    def expires_at(self) -> datetime.datetime:
+        return self.created_at + self.EXPIRES_AFTER
+
+    def is_expired(self, now: datetime.datetime | None = None) -> bool:
+        return self.expires_at <= (now or timezone.now())
+
+    def get_state(self, now: datetime.datetime | None = None) -> "TimeEntryBatch.State":
+        """
+        The stored state, with a planned batch past its expiry shown as expired
+        """
+        if self.state == self.State.PLANNED and self.is_expired(now):
+            return self.State.EXPIRED
+        return self.State(self.state)
+
+
+class TimeEntryBatchItem(models.Model):
+    """
+    One time entry change of a batch, with the entry's values before and after the change
+    """
+
+    class Action(models.IntegerChoices):
+        CREATE = 1, _("Create")
+        UPDATE = 2, _("Update")
+        DELETE = 3, _("Delete")
+
+    batch = models.ForeignKey(TimeEntryBatch, on_delete=models.CASCADE, related_name="items")
+    index = models.PositiveIntegerField(help_text=_("Position of the item in the planned batch"))
+    action = models.PositiveSmallIntegerField(choices=Action.choices)
+    time_entry_id = models.PositiveBigIntegerField(
+        null=True,
+        blank=True,
+        help_text=_("Kept after the entry is deleted. Set on apply for created entries"),
+    )
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+", help_text=_("Owner of the time entry"))
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+
+    # Typing
+    id: int
+    pk: int
+    batch_id: int
+    user_id: int
+    get_action_display: typing.Callable[..., str]
+
+    class Meta:  # type: ignore[reportIncompatibleVariableOverride]
+        ordering = ["batch", "index"]
+        constraints = [
+            models.UniqueConstraint(fields=["batch", "index"], name="track_time_entry_batch_item_unique_index"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "batch"]),
+        ]
+
+    @typing.override
+    def __str__(self):
+        return f"{self.batch_id}#{self.index} ({self.get_action_display()})"

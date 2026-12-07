@@ -1,9 +1,10 @@
 import strawberry
 import strawberry_django
 from django.db import models
+from django.utils import timezone
 
-from .enums import TimeEntryDateFilterEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
-from .models import Contract, Task, TimeEntry
+from .enums import TimeEntryBatchStateEnum, TimeEntryDateFilterEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
+from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 
 
 @strawberry_django.filters.filter(Contract, lookups=True)
@@ -99,3 +100,80 @@ class TimeEntryFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}task__contract": value})
+
+    @strawberry_django.filter_field
+    def projects(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__contract__project__in": value})
+
+    @strawberry_django.filter_field
+    def contracts(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__contract__in": value})
+
+    @strawberry_django.filter_field
+    def tasks(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}task__in": value})
+
+
+@strawberry_django.filters.filter(TimeEntryBatch, lookups=True)
+class TimeEntryBatchFilter:
+    id: strawberry.auto
+    created_at: strawberry.auto
+
+    @strawberry_django.filter_field
+    def actors(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}actor__in": value})
+
+    @strawberry_django.filter_field
+    def affected_users(
+        self,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        items = TimeEntryBatchItem.objects.filter(batch=models.OuterRef(f"{prefix}pk"), user__in=value)
+        return queryset, models.Q(models.Exists(items))
+
+    @strawberry_django.filter_field
+    def states(
+        self,
+        queryset: models.QuerySet,
+        value: list[TimeEntryBatchStateEnum],  # type: ignore[reportInvalidTypeForm]
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        # A planned batch past its expiry counts as expired
+        State = TimeEntryBatch.State
+        expired_planned = models.Q(
+            **{
+                f"{prefix}state": State.PLANNED,
+                f"{prefix}created_at__lte": timezone.now() - TimeEntryBatch.EXPIRES_AFTER,
+            },
+        )
+        q = models.Q(**{f"{prefix}pk__in": []})
+        for state in value:
+            if state == State.PLANNED:
+                q |= models.Q(**{f"{prefix}state": State.PLANNED}) & ~expired_planned
+            elif state == State.EXPIRED:
+                q |= models.Q(**{f"{prefix}state": State.EXPIRED}) | expired_planned
+            else:
+                q |= models.Q(**{f"{prefix}state": state})
+        return queryset, q
