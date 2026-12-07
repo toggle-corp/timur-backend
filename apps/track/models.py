@@ -8,6 +8,8 @@ from apps.common.models import NotArchivedFilterIndex, UserResource
 from apps.project.models import Project
 from apps.user.models import User
 
+MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
+
 
 # TODO: Move this to project?
 class Contract(UserResource):
@@ -117,6 +119,9 @@ class TimeEntry(models.Model):
     class Meta:  # type: ignore[reportIncompatibleVariab]
         verbose_name = _("time entry")
         verbose_name_plural = _("time entries")
+        permissions = [
+            ("manage_all_time_entries", _("Can read and change the time entries of all users through the API")),
+        ]
 
     @typing.override
     def __str__(self):

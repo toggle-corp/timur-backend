@@ -1,11 +1,12 @@
 import datetime
 import typing
 
+from django.contrib.auth.models import Permission
 from django.utils import timezone
 
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.models import ApiToken
-from apps.api_token.scopes import ApiTokenScope
+from apps.api_token.scopes import ApiTokenScope, with_implied_scopes
 from apps.journal.models import Journal
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -52,6 +53,17 @@ class ScopeTestCase(TestCase):
     @staticmethod
     def error_messages(content: dict) -> set[str]:
         return {error["message"] for error in content.get("errors", [])}
+
+    def _time_entry_variables(self):
+        return {
+            "data": {
+                "clientId": "scope-test",
+                "task": self.gID(self.task.pk),
+                "date": self.date.isoformat(),
+                "type": self.genum(TimeEntry.Type.DEVELOPMENT),
+                "status": self.genum(TimeEntry.Status.TODO),
+            },
+        }
 
 
 class TestQueryScopes(ScopeTestCase):
@@ -230,17 +242,6 @@ class TestMutationScopes(ScopeTestCase):
         }
     """
 
-    def _time_entry_variables(self):
-        return {
-            "data": {
-                "clientId": "scope-test",
-                "task": self.gID(self.task.pk),
-                "date": self.date.isoformat(),
-                "type": self.genum(TimeEntry.Type.DEVELOPMENT),
-                "status": self.genum(TimeEntry.Status.TODO),
-            },
-        }
-
     def test_mutation_missing_write_scope_does_not_run(self):
         count = TimeEntry.objects.count()
         content = self.token_query(self.CREATE_TIME_ENTRY, [S.TIME_ENTRY_READ], variables=self._time_entry_variables())
@@ -361,23 +362,59 @@ class TestScalarFieldsFromOtherResources(ScopeTestCase):
         assert not any(message.startswith("missing scope") for message in self.error_messages(content)), content
 
 
+class TestAllTimeEntriesScope(ScopeTestCase):
+    ALL_TIME_ENTRIES = "query { private { allTimeEntries(filters: {}) { id } } }"
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.user.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+
+    def test_needs_all_time_entry_read(self):
+        content = self.token_query(self.ALL_TIME_ENTRIES, [S.TIME_ENTRY_READ])
+        assert self.error_messages(content) == {"missing scope: all_time_entry:read"}
+        content = self.token_query(self.ALL_TIME_ENTRIES, [S.ALL_TIME_ENTRY_READ])
+        assert "errors" not in content, content
+        assert content["data"]["private"]["allTimeEntries"] == [{"id": self.gID(self.time_entry.pk)}]
+
+    def test_does_not_grant_own_time_entry_write(self):
+        count = TimeEntry.objects.count()
+        content = self.token_query(
+            TestMutationScopes.CREATE_TIME_ENTRY,
+            [S.ALL_TIME_ENTRY_READ],
+            variables=self._time_entry_variables(),
+        )
+        assert self.error_messages(content) == {"missing scope: time_entry:write"}, content
+        assert TimeEntry.objects.count() == count
+
+    def test_needs_permission(self):
+        self.user.user_permissions.clear()
+        content = self.token_query(self.ALL_TIME_ENTRIES, [S.ALL_TIME_ENTRY_READ])
+        assert content["data"] is None
+        assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
+
+
+class TestImpliedScopes(TestCase):
+    def test_write_implies_read(self):
+        assert with_implied_scopes(["journal:write", "event:read"]) == {"journal:write", "journal:read", "event:read"}
+
+    def test_all_time_entry_read_implies_time_entry_read(self):
+        assert with_implied_scopes(["all_time_entry:read"]) == {"all_time_entry:read", "time_entry:read"}
+
+
 class TestSessionOnlyFields(ScopeTestCase):
-    def test_all_users_time_entries_not_available_to_tokens(self):
+    def test_paginated_all_users_time_entries_not_available_to_tokens(self):
         superuser = UserFactory.create(is_superuser=True)
         token = ApiTokenFactory.create(user=superuser, scopes=[scope.value for scope in ApiTokenScope])
-        for query, field in [
-            ("query { private { timeEntries { count } } }", "timeEntries"),
-            ("query { private { allTimeEntries(filters: {}) { id } } }", "allTimeEntries"),
-        ]:
-            response = self.client.post(
-                "/graphql/",
-                data={"query": query},
-                content_type="application/json",
-                HTTP_AUTHORIZATION=f"Bearer {token.secret}",
-            )
-            content = response.json()
-            assert content["data"] is None
-            assert self.error_messages(content) == {f"PrivateQuery.{field} is not available to API tokens"}
+        response = self.client.post(
+            "/graphql/",
+            data={"query": "query { private { timeEntries { count } } }"},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token.secret}",
+        )
+        content = response.json()
+        assert content["data"] is None
+        assert self.error_messages(content) == {"PrivateQuery.timeEntries is not available to API tokens"}
 
     def test_standup_not_available_to_tokens(self):
         content = self.token_query(

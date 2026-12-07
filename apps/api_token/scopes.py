@@ -43,7 +43,8 @@ if typing.TYPE_CHECKING:
 
 class ApiTokenScope(models.TextChoices):
     """
-    Per-resource scopes. A write scope also grants read access to the same resource.
+    Per-resource scopes. A write scope also grants read access to the same resource. Other implied scopes are in
+    `EXTRA_IMPLIED_SCOPES`.
     """
 
     TIME_ENTRY_READ = "time_entry:read", _("Time entries: read")
@@ -53,6 +54,7 @@ class ApiTokenScope(models.TextChoices):
     PROJECT_READ = "project:read", _("Projects: read")
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
+    ALL_TIME_ENTRY_READ = "all_time_entry:read", _("All users' time entries: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -90,6 +92,10 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
     ApiTokenScope.USER_READ: _("Read the profiles of all users."),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
+    ApiTokenScope.ALL_TIME_ENTRY_READ: _(
+        "Read the time entries of every user. Includes Time entries: read. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
 }
 
 
@@ -103,18 +109,39 @@ API_TOKEN_RESOURCES = {
     "project": (_("Projects"), _("All clients, contractors, projects, contracts, tasks and deadlines.")),
     "user": (_("Users"), _("Profiles of all users.")),
     "event": (_("Events"), _("Events and holidays.")),
+    "all_time_entry": (
+        _("All users' time entries"),
+        _("Time entries of every user. Only for users with the permission to manage all time entries."),
+    ),
 }
+
+
+# Scopes implied by a scope, besides `x:read` for every `x:write`
+EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
+    # `allTimeEntries` returns `TimeEntryType`, which is tagged `time_entry:read`
+    ApiTokenScope.ALL_TIME_ENTRY_READ.value: frozenset({ApiTokenScope.TIME_ENTRY_READ.value}),
+}
+
+
+def _directly_implied_scopes(scope: str) -> set[str]:
+    implied = set(EXTRA_IMPLIED_SCOPES.get(scope, ()))
+    resource, _sep, action = scope.partition(":")
+    if action == "write" and f"{resource}:read" in ApiTokenScope.values:
+        implied.add(f"{resource}:read")
+    return implied
 
 
 def with_implied_scopes(scopes: typing.Iterable[str]) -> set[str]:
     """
-    Add `x:read` for every `x:write`.
+    Add the implied scopes, transitively: `x:read` for every `x:write`, and `EXTRA_IMPLIED_SCOPES`.
     """
-    result = set(scopes)
-    for scope in scopes:
-        resource, _sep, action = scope.partition(":")
-        if action == "write" and f"{resource}:read" in ApiTokenScope.values:
-            result.add(f"{resource}:read")
+    result = {str(scope) for scope in scopes}
+    pending = list(result)
+    while pending:
+        for implied in _directly_implied_scopes(pending.pop()):
+            if implied not in result:
+                result.add(implied)
+                pending.append(implied)
     return result
 
 
