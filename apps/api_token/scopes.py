@@ -55,6 +55,8 @@ class ApiTokenScope(models.TextChoices):
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
     ALL_TIME_ENTRY_READ = "all_time_entry:read", _("All users' time entries: read")
+    ALL_TIME_ENTRY_WRITE = "all_time_entry:write", _("All users' time entries: write")
+    TIME_ENTRY_AUDIT_READ = "time_entry_audit:read", _("Time entry audit: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -96,6 +98,14 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Read the time entries of every user. Includes Time entries: read. Only works for users with the"
         " permission to manage all time entries.",
     ),
+    ApiTokenScope.ALL_TIME_ENTRY_WRITE: _(
+        "Plan, apply and discard bulk changes to the time entries of every user. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
+    ApiTokenScope.TIME_ENTRY_AUDIT_READ: _(
+        "Read the record of bulk time entry changes made by every user. Only works for users with the permission"
+        " to manage all time entries.",
+    ),
 }
 
 
@@ -111,7 +121,14 @@ API_TOKEN_RESOURCES = {
     "event": (_("Events"), _("Events and holidays.")),
     "all_time_entry": (
         _("All users' time entries"),
-        _("Time entries of every user. Only for users with the permission to manage all time entries."),
+        _(
+            "Time entries of every user, and bulk changes to them. Only for users with the permission to manage all"
+            " time entries.",
+        ),
+    ),
+    "time_entry_audit": (
+        _("Time entry audit"),
+        _("Record of bulk time entry changes. Only for users with the permission to manage all time entries."),
     ),
 }
 

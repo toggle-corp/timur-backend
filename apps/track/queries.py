@@ -6,7 +6,7 @@ from django.db.models import IntegerField, Sum, Value
 from django.db.models.functions import Coalesce
 from graphql import GraphQLError
 from strawberry_django.filters import apply as apply_filters
-from strawberry_django.permissions import HasPerm, IsSuperuser
+from strawberry_django.permissions import IsSuperuser
 
 from apps.api_token.scopes import ApiTokenScope, field_scope
 from main.graphql.context import Info
@@ -14,10 +14,17 @@ from utils.strawberry.paginations import CountList, pagination_field
 
 # from .models import TimeEntry
 # from .enums import TimeEntryDateFilterEnum
-from .filters import ContractFilter, TaskFilter, TimeEntryFilter
-from .models import MANAGE_ALL_TIME_ENTRIES_PERM
-from .orders import ContractOrder, TaskOrder, TimeEntryOrder
-from .types import ContractType, DailySummaryType, TaskType, TimeEntryType
+from .filters import ContractFilter, TaskFilter, TimeEntryBatchFilter, TimeEntryBatchItemFilter, TimeEntryFilter
+from .orders import ContractOrder, TaskOrder, TimeEntryBatchItemOrder, TimeEntryBatchOrder, TimeEntryOrder
+from .permissions import time_entry_managers_only
+from .types import (
+    ContractType,
+    DailySummaryType,
+    TaskType,
+    TimeEntryBatchItemType,
+    TimeEntryBatchType,
+    TimeEntryType,
+)
 
 # from django.db import models
 
@@ -44,19 +51,6 @@ def superuser_only() -> IsSuperuser:
     return IsSuperuser(message="Only superusers can access this", use_directives=False, fail_silently=False)
 
 
-def time_entry_managers_only() -> HasPerm:
-    """
-    Superusers and users with the permission to manage all time entries
-    """
-    return HasPerm(
-        MANAGE_ALL_TIME_ENTRIES_PERM,
-        message="Only users who can manage all time entries can access this",
-        use_directives=False,
-        fail_silently=False,
-        with_superuser=True,
-    )
-
-
 @strawberry.type
 class PrivateQuery:
     # Paginated ----------------------------
@@ -81,6 +75,25 @@ class PrivateQuery:
         description="Time entries of all users. Superusers and users who can manage all time entries only.",
         extensions=[time_entry_managers_only()],
         metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_READ),
+    )
+
+    time_entry_batches: CountList[TimeEntryBatchType] = pagination_field(
+        pagination=True,
+        filters=TimeEntryBatchFilter,
+        order=TimeEntryBatchOrder,
+        description="Bulk time entry batches of all users. Superusers and users who can manage all time entries only.",
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
+    )
+
+    time_entry_batch_items: CountList[TimeEntryBatchItemType] = pagination_field(
+        pagination=True,
+        filters=TimeEntryBatchItemFilter,
+        order=TimeEntryBatchItemOrder,
+        description="Items of the bulk time entry batches of all users. Superusers and users who can manage all"
+        " time entries only.",
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
     )
 
     # Unbounded ----------------------------
