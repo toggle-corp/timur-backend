@@ -15,12 +15,12 @@ Code: `apps/track/batches.py` (plan and apply), `apps/track/batch_mutations.py` 
 
   | Scope | Grants |
   |---|---|
-  | `all_time_entry:read` | `timeEntries`. Includes `time_entry:read` |
-  | `all_time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `all_time_entry:read` and `time_entry:read` |
+  | `time_entry:read` | `timeEntries`. Includes `my_time_entry:read` |
+  | `time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `time_entry:read` and `my_time_entry:read` |
   | `time_entry_audit:read` | `timeEntryBatches`, `timeEntryBatchItems` |
 
 - Nested fields need their own scopes, as everywhere else: `task { name }` needs `project:read`, `user { displayName }` and `actor { displayName }` need `user:read`.
-- A token for a script that reads and changes entries: `all_time_entry:write`, and `project:read` / `user:read` if it reads task or user names.
+- A token for a script that reads and changes entries: `time_entry:write`, and `project:read` / `user:read` if it reads task or user names.
 - Without the permission every field below returns the GraphQL error "Only users who can manage all time entries can access this". A missing scope returns `missing scope: <scope>`.
 
 ## Workflow

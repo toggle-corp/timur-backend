@@ -47,15 +47,15 @@ class ApiTokenScope(models.TextChoices):
     `EXTRA_IMPLIED_SCOPES`.
     """
 
-    TIME_ENTRY_READ = "time_entry:read", _("Time entries: read")
-    TIME_ENTRY_WRITE = "time_entry:write", _("Time entries: write")
+    MY_TIME_ENTRY_READ = "my_time_entry:read", _("Your time entries: read")
+    MY_TIME_ENTRY_WRITE = "my_time_entry:write", _("Your time entries: write")
     JOURNAL_READ = "journal:read", _("Journal: read")
     JOURNAL_WRITE = "journal:write", _("Journal: write")
     PROJECT_READ = "project:read", _("Projects: read")
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
-    ALL_TIME_ENTRY_READ = "all_time_entry:read", _("All users' time entries: read")
-    ALL_TIME_ENTRY_WRITE = "all_time_entry:write", _("All users' time entries: write")
+    TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
+    TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
     TIME_ENTRY_AUDIT_READ = "time_entry_audit:read", _("Time entry audit: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
@@ -84,8 +84,8 @@ class ApiTokenScope(models.TextChoices):
 
 
 API_TOKEN_SCOPE_DESCRIPTIONS = {
-    ApiTokenScope.TIME_ENTRY_READ: _("Read your time entries. Daily time summaries also need Journal: read."),
-    ApiTokenScope.TIME_ENTRY_WRITE: _("Create, update and delete your time entries."),
+    ApiTokenScope.MY_TIME_ENTRY_READ: _("Read your time entries. Daily time summaries also need Journal: read."),
+    ApiTokenScope.MY_TIME_ENTRY_WRITE: _("Create, update and delete your time entries."),
     ApiTokenScope.JOURNAL_READ: _(
         "Read your journal, leave and work-from-home entries. With Users: read, also today's leave and"
         " work-from-home status of every user.",
@@ -94,11 +94,11 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
     ApiTokenScope.USER_READ: _("Read the profiles of all users."),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
-    ApiTokenScope.ALL_TIME_ENTRY_READ: _(
-        "Read the time entries of every user. Includes Time entries: read. Only works for users with the"
+    ApiTokenScope.TIME_ENTRY_READ: _(
+        "Read the time entries of every user. Includes Your time entries: read. Only works for users with the"
         " permission to manage all time entries.",
     ),
-    ApiTokenScope.ALL_TIME_ENTRY_WRITE: _(
+    ApiTokenScope.TIME_ENTRY_WRITE: _(
         "Plan, apply and discard bulk changes to the time entries of every user. Only works for users with the"
         " permission to manage all time entries.",
     ),
@@ -111,7 +111,7 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
 
 # resource: (label, description)
 API_TOKEN_RESOURCES = {
-    "time_entry": (_("Time entries"), _("Your time entries and daily time summaries (with Journal: read).")),
+    "my_time_entry": (_("Your time entries"), _("Your time entries and daily time summaries (with Journal: read).")),
     "journal": (
         _("Journal (incl. leave & WFH)"),
         _("Your journal text, leave and work-from-home entries, and today's leave and work-from-home status of every user."),
@@ -119,7 +119,7 @@ API_TOKEN_RESOURCES = {
     "project": (_("Projects"), _("All clients, contractors, projects, contracts, tasks and deadlines.")),
     "user": (_("Users"), _("Profiles of all users.")),
     "event": (_("Events"), _("Events and holidays.")),
-    "all_time_entry": (
+    "time_entry": (
         _("All users' time entries"),
         _(
             "Time entries of every user, and bulk changes to them. Only for users with the permission to manage all"
@@ -135,8 +135,8 @@ API_TOKEN_RESOURCES = {
 
 # Scopes implied by a scope, besides `x:read` for every `x:write`
 EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
-    # `timeEntries` returns `TimeEntryType`, which is tagged `time_entry:read`
-    ApiTokenScope.ALL_TIME_ENTRY_READ.value: frozenset({ApiTokenScope.TIME_ENTRY_READ.value}),
+    # `timeEntries` returns `TimeEntryType`, which is tagged `my_time_entry:read`
+    ApiTokenScope.TIME_ENTRY_READ.value: frozenset({ApiTokenScope.MY_TIME_ENTRY_READ.value}),
 }
 
 

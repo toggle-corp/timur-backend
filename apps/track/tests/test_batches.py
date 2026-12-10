@@ -273,17 +273,27 @@ class TestBatchAccess(BatchTestCase):
         assert batch.actor == self.superuser
 
     def test_token_without_scope_denied(self):
-        for scopes in ([], [S.TIME_ENTRY_WRITE], [S.ALL_TIME_ENTRY_READ, S.TIME_ENTRY_READ]):
+        for scopes in ([], [S.MY_TIME_ENTRY_WRITE], [S.TIME_ENTRY_READ, S.MY_TIME_ENTRY_READ]):
             content = self.token_request(PLAN, scopes, self.plan_data([self.create_item()]))
-            assert self.error_messages(content) == {"missing scope: all_time_entry:write"}, (scopes, content)
+            assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
             for query in (APPLY, DISCARD):
                 content = self.token_request(query, scopes, {"id": "1"})
-                assert self.error_messages(content) == {"missing scope: all_time_entry:write"}, (scopes, content)
+                assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
+        assert not TimeEntryBatch.objects.exists()
+
+    def test_my_time_entry_write_token_cannot_read_all_or_plan(self):
+        # The token's user can manage all time entries, so only the scope is missing
+        scopes = [S.MY_TIME_ENTRY_WRITE]
+        content = self.token_request("query { private { timeEntries { count items { id } } } }", scopes)
+        assert content["data"] is None
+        assert self.error_messages(content) == {"missing scope: time_entry:read"}, content
+        content = self.token_request(PLAN, scopes, self.plan_data([self.create_item()]))
+        assert self.error_messages(content) == {"missing scope: time_entry:write"}, content
         assert not TimeEntryBatch.objects.exists()
 
     def test_token_audit_needs_scope(self):
         for query in (TIME_ENTRY_BATCHES, TIME_ENTRY_BATCH_ITEMS):
-            content = self.token_request(query, [S.ALL_TIME_ENTRY_WRITE])
+            content = self.token_request(query, [S.TIME_ENTRY_WRITE])
             assert self.error_messages(content) == {"missing scope: time_entry_audit:read"}, (query, content)
             content = self.token_request(query, [S.TIME_ENTRY_AUDIT_READ])
             assert "errors" not in content, (query, content)
@@ -291,7 +301,7 @@ class TestBatchAccess(BatchTestCase):
     def test_token_user_without_permission_denied(self):
         content = self.token_request(
             PLAN,
-            [S.ALL_TIME_ENTRY_WRITE, S.TIME_ENTRY_AUDIT_READ],
+            [S.TIME_ENTRY_WRITE, S.TIME_ENTRY_AUDIT_READ],
             self.plan_data([self.create_item()]),
             user=self.user,
         )
@@ -302,7 +312,7 @@ class TestBatchAccess(BatchTestCase):
         assert not TimeEntryBatch.objects.exists()
 
     def test_token_plan_and_apply_record_provenance(self):
-        token = ApiTokenFactory.create(user=self.manager, name="Reallocation script", scopes=[S.ALL_TIME_ENTRY_WRITE.value])
+        token = ApiTokenFactory.create(user=self.manager, name="Reallocation script", scopes=[S.TIME_ENTRY_WRITE.value])
         authorization = f"Bearer {token.secret}"
         content = self.query_check(
             PLAN,
@@ -318,7 +328,7 @@ class TestBatchAccess(BatchTestCase):
         apply_token = ApiTokenFactory.create(
             user=self.manager,
             name="Apply script",
-            scopes=[S.ALL_TIME_ENTRY_WRITE.value],
+            scopes=[S.TIME_ENTRY_WRITE.value],
         )
         content = self.query_check(
             APPLY,
@@ -362,7 +372,7 @@ class TestBatchAccess(BatchTestCase):
         self.force_login(self.manager)
         batch = self.plan_ok()
         TimeEntry.objects.filter(pk=self.entry.pk).update(description="Changed by the owner")
-        token = ApiTokenFactory.create(user=self.manager, name="Failing script", scopes=[S.ALL_TIME_ENTRY_WRITE.value])
+        token = ApiTokenFactory.create(user=self.manager, name="Failing script", scopes=[S.TIME_ENTRY_WRITE.value])
         self.client.logout()
         content = self.query_check(
             APPLY,

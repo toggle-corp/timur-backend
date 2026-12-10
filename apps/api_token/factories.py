@@ -20,7 +20,7 @@ class ApiTokenFactory(DjangoModelFactory):
 
     user = factory.SubFactory(UserFactory)
     name = factory.Sequence(lambda n: f"Token-{n}")
-    scopes = factory.LazyFunction(lambda: [ApiTokenScope.TIME_ENTRY_READ.value])
+    scopes = factory.LazyFunction(lambda: [ApiTokenScope.MY_TIME_ENTRY_READ.value])
     expires_at = factory.LazyFunction(lambda: timezone.now() + datetime.timedelta(days=30))
 
     class Meta:

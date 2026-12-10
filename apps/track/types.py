@@ -19,7 +19,7 @@ from .enums import TimeEntryBatchStateEnum
 from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 
 
-@type_scope(ApiTokenScope.TIME_ENTRY_READ)
+@type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
 @strawberry.type
 class DailySummaryType:
     date: datetime.date
@@ -78,7 +78,7 @@ class TaskType(UserResourceTypeMixin):
 
 
 # FIXME: Do not extend ClientIdMixin later and define client_id as strawberry.auto
-@type_scope(ApiTokenScope.TIME_ENTRY_READ)
+@type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
 @strawberry_django.type(TimeEntry)
 class TimeEntryType(ClientIdMixin):
     id: strawberry.ID
@@ -109,7 +109,7 @@ class TimeEntryType(ClientIdMixin):
         return await info.context.dl.track.load_task.load(root.task_id)
 
 
-# Batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (all_time_entry:write),
+# Batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (time_entry:write),
 # `timeEntryBatches` and `timeEntryBatchItems` (time_entry_audit:read), which carry the scopes.
 
 

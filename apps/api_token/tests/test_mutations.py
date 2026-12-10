@@ -66,7 +66,7 @@ class TestCreateApiToken(TestCase):
             variables={
                 "data": {
                     "name": "My script",
-                    "scopes": ["TIME_ENTRY_READ", "PROJECT_READ"],
+                    "scopes": ["MY_TIME_ENTRY_READ", "PROJECT_READ"],
                     "expiresAt": utc_iso(expires_at),
                 },
             },
@@ -78,7 +78,7 @@ class TestCreateApiToken(TestCase):
         token = result["token"]
         assert token["name"] == "My script"
         assert token["prefix"] == result["secret"][len("tc_timur_") :][:8]
-        assert sorted(token["scopes"]) == ["PROJECT_READ", "TIME_ENTRY_READ"]
+        assert sorted(token["scopes"]) == ["MY_TIME_ENTRY_READ", "PROJECT_READ"]
         assert token["status"] == "ACTIVE"
         assert token["lastUsedAt"] is None
         assert token["revokedAt"] is None
@@ -90,7 +90,7 @@ class TestCreateApiToken(TestCase):
         variables = {
             "data": {
                 "name": "Token",
-                "scopes": ["TIME_ENTRY_READ"],
+                "scopes": ["MY_TIME_ENTRY_READ"],
                 "expiresAt": utc_iso(in_days(30)),
                 **data,
             },
@@ -158,24 +158,24 @@ class TestCreateApiToken(TestCase):
 
     def test_write_scope_adds_read_scope(self):
         self.force_login(self.user)
-        response = self._create(name="writer", scopes=["TIME_ENTRY_WRITE", "JOURNAL_WRITE", "EVENT_READ"])
+        response = self._create(name="writer", scopes=["MY_TIME_ENTRY_WRITE", "JOURNAL_WRITE", "EVENT_READ"])
         assert response["ok"] is True
         assert sorted(response["result"]["token"]["scopes"]) == [
             "EVENT_READ",
             "JOURNAL_READ",
             "JOURNAL_WRITE",
-            "TIME_ENTRY_READ",
-            "TIME_ENTRY_WRITE",
+            "MY_TIME_ENTRY_READ",
+            "MY_TIME_ENTRY_WRITE",
         ]
 
-    def test_all_time_entry_write_adds_implied_scopes(self):
+    def test_time_entry_write_adds_implied_scopes(self):
         self.force_login(self.user)
-        response = self._create(name="manager", scopes=["ALL_TIME_ENTRY_WRITE"])
+        response = self._create(name="manager", scopes=["TIME_ENTRY_WRITE"])
         assert response["ok"] is True
         assert sorted(response["result"]["token"]["scopes"]) == [
-            "ALL_TIME_ENTRY_READ",
-            "ALL_TIME_ENTRY_WRITE",
+            "MY_TIME_ENTRY_READ",
             "TIME_ENTRY_READ",
+            "TIME_ENTRY_WRITE",
         ]
 
     def test_name_length_and_blank(self):
@@ -200,7 +200,7 @@ class TestCreateApiToken(TestCase):
             self.Mutation.CREATE,
             assert_errors=True,
             variables={
-                "data": {"name": "x", "scopes": ["TIME_ENTRY_READ"], "expiresAt": utc_iso(in_days(30))},
+                "data": {"name": "x", "scopes": ["MY_TIME_ENTRY_READ"], "expiresAt": utc_iso(in_days(30))},
             },
         )
         assert content["data"] is None

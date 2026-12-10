@@ -339,7 +339,7 @@ class TestAuditLog(TestCase):
         Error messages can quote the query or variable values; no log line may contain them.
         """
         sentinel = "s3cr3tSENTINELvalue"
-        token = ApiTokenFactory.create(scopes=[ApiTokenScope.TIME_ENTRY_READ.value])
+        token = ApiTokenFactory.create(scopes=[ApiTokenScope.MY_TIME_ENTRY_READ.value])
         for data, error in [
             ({"query": "query { private { myTimeEntries(date: " + f'"{sentinel}"' + ") { id } } }"}, "validation_error"),
             (

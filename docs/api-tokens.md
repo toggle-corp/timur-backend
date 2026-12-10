@@ -63,22 +63,23 @@ Authorization: Bearer tc_timur_...
 
 | Scope | Grants |
 |---|---|
-| `time_entry:read` | Your own time entries (`myTimeEntries`). `dailySummary` needs `time_entry:read` and `journal:read` |
-| `time_entry:write` | `createTimeEntry`, `updateTimeEntry`, `bulkTimeEntry`, `cudTimeEntry` |
+| `my_time_entry:read` | Your own time entries (`myTimeEntries`). `dailySummary` needs `my_time_entry:read` and `journal:read` |
+| `my_time_entry:write` | `createTimeEntry`, `updateTimeEntry`, `bulkTimeEntry`, `cudTimeEntry` |
 | `journal:read` | Your journal (text, leave, work from home). With `user:read`, also today's leave and work-from-home status of every user (`leaveToday`, `workFromHomeToday`) |
 | `journal:write` | `updateJournal` |
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
-| `all_time_entry:read` | Every user's time entries (`timeEntries`, paginated). Includes `time_entry:read`, the scope of `TimeEntryType` |
-| `all_time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `all_time_entry:read` |
+| `time_entry:read` | Every user's time entries (`timeEntries`, paginated). Includes `my_time_entry:read`, the scope of `TimeEntryType` |
+| `time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `time_entry:read` |
 | `time_entry_audit:read` | The record of time entry batches (`timeEntryBatches`, `timeEntryBatchItems`) |
 
-`all_time_entry:read`, `all_time_entry:write` and `time_entry_audit:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md).
+`time_entry:read`, `time_entry:write` and `time_entry_audit:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md).
 
-- A write scope includes read, and `all_time_entry:read` includes `time_entry:read` (but not `time_entry:write`). Implied scopes apply transitively, so `all_time_entry:write` also includes `time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
-- Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
+- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
+- Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
+- Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.
 - `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`).
 - Session only (token requests get an error):
   - token management: `myApiTokens`, `createApiToken`, `revokeApiToken`
@@ -95,7 +96,7 @@ Authorization: Bearer tc_timur_...
 
 Fields that return scalars or enums are covered by their parent's type tag. Values computed from the holiday calendar (`dailySummary.isHoliday`/`targetMinutes`, `DeadlineType.totalDays`/`usedDays`/`remainingDays`) don't require `event:read`. A scalar field that exposes another resource's data needs its own field tag, e.g. `UserType.leaveToday` is tagged `journal:read`.
 
-So `myTimeEntries { task { contract { project { id } } } user { id } }` needs `time_entry:read` (the root field and `TimeEntryType`), `project:read` (`TaskType`, `ContractType`, `ProjectType`) and `user:read` (`UserType`).
+So `myTimeEntries { task { contract { project { id } } } user { id } }` needs `my_time_entry:read` (the root field and `TimeEntryType`), `project:read` (`TaskType`, `ContractType`, `ProjectType`) and `user:read` (`UserType`).
 
 A missing scope is a GraphQL error on that field with message `missing scope: <scope>` and `extensions.code = "missing_scope"`. The field does not resolve, so a mutation without its write scope never runs. As usual in GraphQL, an error on a non-null field nulls its nearest nullable parent.
 
@@ -128,10 +129,10 @@ class CountList(Generic[T]): ...
 Field tags (field metadata):
 
 ```python
-@strawberry_django.field(metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ))
+@strawberry_django.field(metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ))
 async def daily_summary(...) -> list[DailySummaryType]: ...
 
-@strawberry.mutation(metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE))
+@strawberry.mutation(metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_WRITE))
 async def create_time_entry(...) -> MutationResponseType[TimeEntryType]: ...
 
 projects: CountList[ProjectType] = pagination_field(..., metadata=field_scope(ApiTokenScope.PROJECT_READ))

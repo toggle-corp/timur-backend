@@ -48,7 +48,7 @@ class PrivateQuery:
         order=TimeEntryOrder,
         description="Time entries of all users. Superusers and users who can manage all time entries only.",
         extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_READ),
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
     )
 
     time_entry_batches: CountList[TimeEntryBatchType] = pagination_field(
@@ -81,7 +81,7 @@ class PrivateQuery:
         qs = TaskType.get_queryset(None, None, info).filter(is_archived=False, contract__is_archived=False).order_by("-id")
         return [task async for task in qs]
 
-    @strawberry_django.field(metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ))
+    @strawberry_django.field(metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_READ))
     async def my_time_entries(self, info: Info, date: datetime.date) -> list[TimeEntryType]:
         qs = (
             TimeEntryType.get_queryset(None, None, info)
@@ -98,7 +98,7 @@ class PrivateQuery:
             "Return total minutes and target minutes per day for the user within the given date range"
             f" (at most {DAILY_SUMMARY_MAX_DAYS} days)."
         ),
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ),
+        metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ),
     )
     async def daily_summary(
         self,

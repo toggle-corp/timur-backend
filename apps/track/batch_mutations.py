@@ -65,7 +65,7 @@ class PrivateMutation:
     @strawberry.mutation(
         description="Validate changes to the time entries of any user and store them as a planned batch",
         extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_WRITE),
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
     )
     async def plan_time_entry_batch(self, data: TimeEntryBatchPlanInput, info: Info) -> TimeEntryBatchMutationResponseType:
         input_data = process_input_data(data)
@@ -82,7 +82,7 @@ class PrivateMutation:
     @strawberry.mutation(
         description="Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it",
         extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_WRITE),
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
     )
     async def apply_time_entry_batch(
         self,
@@ -102,7 +102,7 @@ class PrivateMutation:
     @strawberry.mutation(
         description="Discard a planned batch. Only the user who planned it can discard it",
         extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.ALL_TIME_ENTRY_WRITE),
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
     )
     async def discard_time_entry_batch(
         self,

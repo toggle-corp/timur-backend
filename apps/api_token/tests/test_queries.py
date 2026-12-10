@@ -71,29 +71,29 @@ class TestMyApiTokens(TestCase):
         items = self.query_check(self.Query.SCOPE_ENUM)["data"]["enums"]["ApiTokenScopes"]
         keys = [item["key"] for item in items]
         assert keys == [
-            "TIME_ENTRY_READ",
-            "TIME_ENTRY_WRITE",
+            "MY_TIME_ENTRY_READ",
+            "MY_TIME_ENTRY_WRITE",
             "JOURNAL_READ",
             "JOURNAL_WRITE",
             "PROJECT_READ",
             "USER_READ",
             "EVENT_READ",
-            "ALL_TIME_ENTRY_READ",
-            "ALL_TIME_ENTRY_WRITE",
+            "TIME_ENTRY_READ",
+            "TIME_ENTRY_WRITE",
             "TIME_ENTRY_AUDIT_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
         resources = {item["key"]: (item["resource"], item["action"], item["resourceLabel"]) for item in items}
         assert resources == {
-            "TIME_ENTRY_READ": ("time_entry", "read", "Time entries"),
-            "TIME_ENTRY_WRITE": ("time_entry", "write", "Time entries"),
+            "MY_TIME_ENTRY_READ": ("my_time_entry", "read", "Your time entries"),
+            "MY_TIME_ENTRY_WRITE": ("my_time_entry", "write", "Your time entries"),
             "JOURNAL_READ": ("journal", "read", "Journal (incl. leave & WFH)"),
             "JOURNAL_WRITE": ("journal", "write", "Journal (incl. leave & WFH)"),
             "PROJECT_READ": ("project", "read", "Projects"),
             "USER_READ": ("user", "read", "Users"),
             "EVENT_READ": ("event", "read", "Events"),
-            "ALL_TIME_ENTRY_READ": ("all_time_entry", "read", "All users' time entries"),
-            "ALL_TIME_ENTRY_WRITE": ("all_time_entry", "write", "All users' time entries"),
+            "TIME_ENTRY_READ": ("time_entry", "read", "All users' time entries"),
+            "TIME_ENTRY_WRITE": ("time_entry", "write", "All users' time entries"),
             "TIME_ENTRY_AUDIT_READ": ("time_entry_audit", "read", "Time entry audit"),
         }
 
