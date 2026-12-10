@@ -674,11 +674,6 @@ type PrivateQuery {
   myTimeEntries(date: Date!): [TimeEntryType!]!
 
   """
-  Time entries of all users. Superusers and users who can manage all time entries only.
-  """
-  allTimeEntries(filters: TimeEntryFilter!): [TimeEntryType!]!
-
-  """
   Return total minutes and target minutes per day for the user within the given date range (at most 366 days).
   """
   dailySummary(dateGte: Date!, dateLte: Date!): [DailySummaryType!]!

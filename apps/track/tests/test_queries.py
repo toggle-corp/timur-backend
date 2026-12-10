@@ -250,8 +250,7 @@ class TestEntryQuery(TestCase):
 
 class TestAllUsersTimeEntriesQuery(TestCase):
     """
-    `timeEntries` and `allTimeEntries` return every user's entries, to superusers and users who can manage all
-    time entries.
+    `timeEntries` returns every user's entries, to superusers and users who can manage all time entries.
     """
 
     TIME_ENTRIES = """
@@ -264,16 +263,6 @@ class TestAllUsersTimeEntriesQuery(TestCase):
               items {
                 id
               }
-            }
-          }
-        }
-    """
-
-    ALL_TIME_ENTRIES = """
-        query ($filters: TimeEntryFilter!) {
-          private {
-            allTimeEntries(filters: $filters) {
-              id
             }
           }
         }
@@ -316,22 +305,16 @@ class TestAllUsersTimeEntriesQuery(TestCase):
 
     def test_denied_for_other_users(self):
         self.force_login(self.user)
-        for query, variables in [
-            (self.TIME_ENTRIES, None),
-            (self.ALL_TIME_ENTRIES, {"filters": {}}),
-        ]:
-            content = self.query_check(query, variables=variables, assert_errors=True)
-            assert content["data"] is None
-            assert [error["message"] for error in content["errors"]] == [
-                "Only users who can manage all time entries can access this",
-            ]
+        content = self.query_check(self.TIME_ENTRIES, assert_errors=True)
+        assert content["data"] is None
+        assert [error["message"] for error in content["errors"]] == [
+            "Only users who can manage all time entries can access this",
+        ]
 
     def test_allowed_for_superusers_and_managers(self):
         for user in (self.superuser, self.manager):
             self.force_login(user)
             assert self._time_entry_ids({}) == self._ids(0, 1, 2)
-            content = self.query_check(self.ALL_TIME_ENTRIES, variables={"filters": {}})
-            assert {item["id"] for item in content["data"]["private"]["allTimeEntries"]} == self._ids(0, 1, 2)
 
     def test_filters(self):
         self.force_login(self.manager)

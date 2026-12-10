@@ -135,7 +135,7 @@ API_TOKEN_RESOURCES = {
 
 # Scopes implied by a scope, besides `x:read` for every `x:write`
 EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
-    # `allTimeEntries` returns `TimeEntryType`, which is tagged `time_entry:read`
+    # `timeEntries` returns `TimeEntryType`, which is tagged `time_entry:read`
     ApiTokenScope.ALL_TIME_ENTRY_READ.value: frozenset({ApiTokenScope.TIME_ENTRY_READ.value}),
 }
 
