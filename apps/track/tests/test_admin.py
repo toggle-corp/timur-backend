@@ -2,6 +2,7 @@ import typing
 
 from django.urls import reverse
 from reversion.models import Version
+from ulid import ULID
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -58,6 +59,45 @@ class TestTimeEntryAdmin(TestCase):
         assert len(versions) == 1
         assert versions[0].field_dict["duration"] == 45
         assert versions[0].revision.user == self.superuser
+
+    def entry_form_data(self, **kwargs) -> dict:
+        return {
+            "user": self.user.pk,
+            "task": self.task.pk,
+            "date": "2024-01-10",
+            "status": TimeEntry.Status.DONE,
+            "description": "",
+            "is_billable": "on",
+            **kwargs,
+        }
+
+    def test_add_client_id(self):
+        add_url = reverse("admin:track_timeentry_add")
+        response = self.client.get(add_url)
+        assert response.status_code == 200
+        assert b'data-generate-ulid-for="id_client_id"' in response.content
+
+        response = self.client.post(add_url, self.entry_form_data(client_id="not-a-ulid"))
+        assert response.status_code == 200
+        assert "client_id" in response.context["adminform"].form.errors
+
+        client_id = str(ULID())
+        response = self.client.post(add_url, self.entry_form_data(client_id=client_id))
+        assert response.status_code == 302, response.content
+        assert TimeEntry.objects.filter(user=self.user, client_id=client_id).exists()
+
+    def test_client_id_read_only_on_change(self):
+        time_entry = TimeEntryFactory.create(user=self.user, task=self.task, date="2024-01-10")
+        change_url = reverse("admin:track_timeentry_change", args=[time_entry.pk])
+        response = self.client.get(change_url)
+        assert response.status_code == 200
+        assert b"data-generate-ulid-for" not in response.content
+
+        response = self.client.post(change_url, self.entry_form_data(client_id=str(ULID())))
+        assert response.status_code == 302, response.content
+        old_client_id = time_entry.client_id
+        time_entry.refresh_from_db()
+        assert time_entry.client_id == old_client_id
 
     def test_history_page(self):
         time_entry = TimeEntryFactory.create(user=self.user, task=self.task, date="2024-01-10")

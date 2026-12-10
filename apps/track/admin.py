@@ -2,12 +2,16 @@ import typing
 
 import reversion
 from admin_auto_filters.filters import AutocompleteFilterFactory
+from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.widgets import AdminTextInputWidget
 from django.db import models, transaction
 from django.http import HttpRequest
-from django.utils.translation import ngettext
+from django.utils.html import format_html
+from django.utils.translation import gettext, ngettext
 from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
+from ulid import ULID
 
 from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.slack_availability.admin import SuperuserOnlyAdminMixin
@@ -116,8 +120,53 @@ def flag_as_billable(modeladmin, request, queryset):
     )
 
 
+class ClientIdWidget(AdminTextInputWidget):
+    """
+    Text input with a button that fills it with a new ULID
+    """
+
+    class Media:
+        css = {"all": ("css/admin-client-id.css",)}
+        js = ("js/admin-client-id.js",)
+
+    @typing.override
+    def render(self, name, value, attrs=None, renderer=None):
+        html = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<span class="client-id-widget">{}'
+            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
+            html,
+            (attrs or {}).get("id", ""),
+            gettext("Generate ULID"),
+        )
+
+
+class TimeEntryAdminForm(forms.ModelForm):
+    def clean_client_id(self) -> str:
+        client_id = self.cleaned_data["client_id"]
+        try:
+            ULID.from_str(client_id)
+        except ValueError as error:
+            raise forms.ValidationError(gettext("Must be a ULID.")) from error
+        return client_id
+
+
 @admin.register(TimeEntry)
 class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
+    form = TimeEntryAdminForm
+    fields = (
+        "user",
+        "task",
+        "date",
+        "type",
+        "status",
+        "client_id",
+        "start_time",
+        "description",
+        "duration",
+        "duration_adjustment",
+        "is_billable",
+    )
     list_filter = (
         ("date", DateRangeQuickSelectListFilterBuilder()),
         "type",
@@ -146,6 +195,20 @@ class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
         "status",
     )
     actions = [flag_as_non_billable, flag_as_billable]
+
+    @typing.override
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "client_id":
+            kwargs["widget"] = ClientIdWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    @typing.override
+    def get_readonly_fields(self, request: HttpRequest, obj: TimeEntry | None = None):
+        readonly_fields = super().get_readonly_fields(request, obj)
+        if obj is None:
+            return readonly_fields
+        # Clients match their entries by client id, so it stays fixed once the entry exists
+        return (*readonly_fields, "client_id")
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:
