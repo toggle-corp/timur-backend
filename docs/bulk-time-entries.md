@@ -58,7 +58,7 @@ query TimeEntries($filters: TimeEntryFilter, $pagination: OffsetPaginationInput)
     "projects": ["3"],
     "date": {"range": {"start": "2026-11-01", "end": "2026-11-30"}}
   },
-  "pagination": {"offset": 0, "limit": 100}
+  "pagination": {"offset": 0, "limit": 1000}
 }
 ```
 
@@ -71,16 +71,16 @@ Filters (all optional, combined with AND):
 | `date` | `{exact}`, `{gte, lte}` or `{range: {start, end}}` (inclusive) |
 | `types`, `statuses` | `TimeEntryTypeEnum` / `TimeEntryStatusEnum` values |
 
-A page holds at most 100 entries (50 without `pagination`). `count` is the number of entries that match the filters, across all pages. Entries are newest first by default; `order: {id: ASC}` keeps the pages stable while entries are added. Read every page by raising `offset` until it reaches `count`:
+A page holds at most 1000 entries (50 without `pagination`); a larger `limit` returns 1000, and the response's `limit` is the page size used. `count` is the number of entries that match the filters, across all pages. Entries are newest first by default; `order: {id: ASC}` keeps the pages stable while entries are added. Read every page by raising `offset` until it reaches `count`:
 
 ```python
 def read_all(post, filters: dict) -> list[dict]:
     entries, offset = [], 0
     while True:
-        page = post(TIME_ENTRIES, {"filters": filters, "pagination": {"offset": offset, "limit": 100}})
+        page = post(TIME_ENTRIES, {"filters": filters, "pagination": {"offset": offset, "limit": 1000}})
         page = page["data"]["private"]["timeEntries"]
         entries.extend(page["items"])
-        offset += 100
+        offset += 1000
         if offset >= page["count"]:
             return entries
 ```

@@ -1,6 +1,8 @@
 import typing
 
 from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -341,6 +343,130 @@ class TestAllUsersTimeEntriesQuery(TestCase):
         # The count is of the filtered entries, before paging
         page = self._time_entries({"tasks": [self.gID(self.tasks[0].pk)]}, {"offset": 1, "limit": 1})
         assert (page["count"], [item["id"] for item in page["items"]]) == (2, [self.gID(self.time_entries[0].pk)])
+
+
+class TestTimeEntriesPageSize(TestCase):
+    """
+    `timeEntries` returns up to 1000 entries per page; other paginated fields keep the global maximum.
+    """
+
+    TIME_ENTRIES = """
+        query ($pagination: OffsetPaginationInput) {
+          private {
+            timeEntries(pagination: $pagination) {
+              count
+              limit
+              offset
+              items {
+                id
+                clientId
+                date
+                createdAt
+                userId
+                taskId
+                status
+                statusDisplay
+                type
+                typeDisplay
+                duration
+                description
+                startTime
+                user {
+                  id
+                  displayName
+                }
+                task {
+                  id
+                  name
+                  contract {
+                    id
+                    name
+                  }
+                }
+              }
+            }
+          }
+        }
+    """
+
+    TASKS = """
+        query ($pagination: OffsetPaginationInput) {
+          private {
+            tasks(pagination: $pagination) {
+              count
+              limit
+              items {
+                id
+              }
+            }
+          }
+        }
+    """
+
+    @classmethod
+    @typing.override
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.manager = UserFactory.create()
+        cls.manager.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+        users = UserFactory.create_batch(5)
+        ur_kwargs = dict(created_by=cls.manager, modified_by=cls.manager)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(**ur_kwargs),
+            contractor=ContractorFactory.create(**ur_kwargs),
+            **ur_kwargs,
+        )
+        contracts = ContractFactory.create_batch(5, project=project, **ur_kwargs)
+        tasks = [TaskFactory.create(contract=contracts[index % 5], **ur_kwargs) for index in range(101)]
+        TimeEntry.objects.bulk_create(
+            TimeEntry(
+                user=users[index % 5],
+                task=tasks[index % 5],
+                date="2024-01-10",
+                type=TimeEntry.Type.DEVELOPMENT,
+                status=TimeEntry.Status.TODO,
+                client_id=f"client-id-{index}",
+                duration=30,
+            )
+            for index in range(1001)
+        )
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.force_login(self.manager)
+
+    def _time_entries(self, pagination: dict | None) -> dict:
+        content = self.query_check(self.TIME_ENTRIES, variables={"pagination": pagination})
+        return content["data"]["private"]["timeEntries"]
+
+    def test_default_limit(self):
+        page = self._time_entries(None)
+        assert (page["count"], page["limit"], len(page["items"])) == (1001, 50, 50)
+
+    def test_limit_up_to_1000(self):
+        page = self._time_entries({"offset": 0, "limit": 1000})
+        assert (page["count"], page["limit"], len(page["items"])) == (1001, 1000, 1000)
+
+    def test_limit_capped_at_1000(self):
+        page = self._time_entries({"offset": 0, "limit": 5000})
+        assert (page["count"], page["limit"], len(page["items"])) == (1001, 1000, 1000)
+
+    def test_query_count_does_not_grow_with_page_size(self):
+        query_counts = []
+        for limit in (10, 1000):
+            with CaptureQueriesContext(connection) as queries:
+                page = self._time_entries({"offset": 0, "limit": limit})
+            assert len(page["items"]) == limit
+            query_counts.append(len(queries.captured_queries))
+        # Request setup (events, session, user, permissions), count, page,
+        # and one dataloader query each for users, tasks and contracts
+        assert query_counts == [10, 10]
+
+    def test_other_fields_capped_at_100(self):
+        content = self.query_check(self.TASKS, variables={"pagination": {"offset": 0, "limit": 1000}})
+        page = content["data"]["private"]["tasks"]
+        assert (page["count"], page["limit"], len(page["items"])) == (101, 100, 100)
 
 
 class TestDailySummaryQuery(TestCase):

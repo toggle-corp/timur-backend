@@ -652,7 +652,7 @@ type PrivateQuery {
   tasks(filters: TaskFilter, order: TaskOrder, pagination: OffsetPaginationInput): TaskTypeCountList!
 
   """
-  Time entries of all users. Superusers and users who can manage all time entries only.
+  Time entries of all users. Superusers and users who can manage all time entries only. Returns at most 1000 entries per page.
   """
   timeEntries(filters: TimeEntryFilter, order: TimeEntryOrder, pagination: OffsetPaginationInput): TimeEntryTypeCountList!
 

@@ -23,6 +23,7 @@ from .types import (
 )
 
 DAILY_SUMMARY_MAX_DAYS = 366
+TIME_ENTRIES_MAX_PAGINATION_LIMIT = 1000
 
 
 @strawberry.type
@@ -46,7 +47,11 @@ class PrivateQuery:
         pagination=True,
         filters=TimeEntryFilter,
         order=TimeEntryOrder,
-        description="Time entries of all users. Superusers and users who can manage all time entries only.",
+        max_limit=TIME_ENTRIES_MAX_PAGINATION_LIMIT,
+        description=(
+            "Time entries of all users. Superusers and users who can manage all time entries only."
+            f" Returns at most {TIME_ENTRIES_MAX_PAGINATION_LIMIT} entries per page."
+        ),
         extensions=[time_entry_managers_only()],
         metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
     )

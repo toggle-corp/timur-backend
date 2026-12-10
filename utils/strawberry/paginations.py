@@ -25,9 +25,9 @@ if typing.TYPE_CHECKING:
     from strawberry.types import Info
 
 
-def process_pagination(pagination: OffsetPaginationInput):
+def process_pagination(pagination: OffsetPaginationInput, max_limit: int | None = None):
     """
-    Mutate pagination object to make sure limit are under given threshold
+    Mutate pagination object to make sure limit is at most `max_limit` (default: STRAWBERRY_MAX_PAGINATION_LIMIT)
     """
     if pagination is strawberry.UNSET or pagination is None:
         pagination = OffsetPaginationInput(
@@ -36,7 +36,9 @@ def process_pagination(pagination: OffsetPaginationInput):
         )
     if pagination.limit == -1:
         pagination.limit = settings.STRAWBERRY_DEFAULT_PAGINATION_LIMIT
-    pagination.limit = min(pagination.limit, settings.STRAWBERRY_MAX_PAGINATION_LIMIT)
+    if max_limit is None:
+        max_limit = typing.cast("int", settings.STRAWBERRY_MAX_PAGINATION_LIMIT)
+    pagination.limit = min(pagination.limit, max_limit)
     return pagination
 
 
@@ -95,6 +97,16 @@ class CountList(Generic[DjangoModelTypeVar]):
 
 
 class StrawberryDjangoCountList(StrawberryDjangoField):
+    def __init__(self, *args, max_limit: int | None = None, **kwargs):
+        self.max_limit = max_limit
+        super().__init__(*args, **kwargs)
+
+    @typing.override
+    def __copy__(self) -> typing.Self:
+        new_field = super().__copy__()
+        new_field.max_limit = self.max_limit
+        return new_field
+
     @cached_property
     def is_list(self) -> bool:
         return True
@@ -163,7 +175,7 @@ class StrawberryDjangoCountList(StrawberryDjangoField):
         def get_count():
             return _current_queryset.values("pk").count()
 
-        pagination = process_pagination(pagination)
+        pagination = process_pagination(pagination, max_limit=self.max_limit)
 
         queryset = self.apply_pagination(queryset, pagination)
         return CountList[self._base_type](  # type: ignore[reportGeneralTypeIssues]
@@ -181,8 +193,12 @@ def pagination_field(
     field_name=None,
     filters=strawberry.UNSET,
     default=strawberry.UNSET,
+    max_limit: int | None = None,
     **kwargs,
 ) -> Any:
+    """
+    `max_limit` caps the page size of this field, in place of STRAWBERRY_MAX_PAGINATION_LIMIT
+    """
     field_ = StrawberryDjangoCountList(
         python_name=None,
         graphql_name=name,
@@ -190,6 +206,7 @@ def pagination_field(
         filters=filters,
         django_name=field_name,
         default=default,
+        max_limit=max_limit,
         **kwargs,
     )
     if resolver:
