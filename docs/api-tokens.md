@@ -56,8 +56,14 @@ Authorization: Bearer tc_timur_...
 
   `error` is one of `syntax_error`, `validation_error`, `variable_error`, `invalid_operation` (unknown `operationName`, or no operation in the document), `limit_exceeded` or `internal_error`. Error messages are never logged: they can quote the query or submitted variable values.
 
-  `ApiTokenAuditExtension` records the operation name and outcome; `dispatch_with_api_token` writes the line. The IP is the rightmost `X-Forwarded-For` entry (added by the ingress), else `REMOTE_ADDR`. The token itself is never logged, at most its 8-character prefix.
+  `ApiTokenAuditExtension` records the operation name and outcome; `dispatch_with_api_token` writes the line. The client IP (`ip`) is `REMOTE_ADDR` unless that address is in `TRUSTED_PROXY_NETWORKS`; then the `X-Forwarded-For` entries are read from the right, skipping addresses in `TRUSTED_PROXY_NETWORKS`, and the first other entry is the client. Entries further left are set by the client and never read. When the IP can't be determined (a trusted peer with no `X-Forwarded-For`, an entry that isn't a bare IP, or only trusted entries), `ip` is null and `remote_addr` holds `REMOTE_ADDR`. `X-Real-IP` and `Forwarded` are ignored. The token itself is never logged, at most its 8-character prefix.
 - No rate limiting.
+
+Proxy settings:
+
+| Env | Use |
+|---|---|
+| `TRUSTED_PROXY_NETWORKS` | Comma-separated IPs or CIDRs of every proxy hop in front of the app (the edge reverse proxy and the ingress pods). Empty by default: `X-Forwarded-For` is then never read and the client IP is `REMOTE_ADDR`. Update it whenever the proxy chain changes. An invalid value fails at startup |
 
 ## Scopes
 

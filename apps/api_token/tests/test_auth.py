@@ -2,6 +2,7 @@ import datetime
 from unittest import mock
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 from strawberry.django.views import AsyncGraphQLView
 
@@ -10,6 +11,9 @@ from apps.api_token.models import ApiToken
 from apps.api_token.scopes import ApiTokenScope
 from apps.user.factories import UserFactory
 from main.tests import TestCase
+from utils.network import parse_networks
+
+TRUSTED_PROXY_NETWORKS = parse_networks(["198.51.100.0/24", "192.0.2.10"], "TRUSTED_PROXY_NETWORKS")
 
 
 class TestBearerAuth(TestCase):
@@ -133,18 +137,37 @@ class TestBearerAuth(TestCase):
             self._post(token.secret)  # No operationName in the body, the query is named "Me"
         assert logs.records[0].context["operation_name"] == "Me"  # type: ignore[reportAttributeAccessIssue]
 
-    def test_audit_log_ip_uses_rightmost_forwarded_for(self):
-        token = ApiTokenFactory.create()
+    def _post_forwarded(self, secret: str, remote_addr: str, forwarded_for: str) -> dict:
         with self.assertLogs("apps.api_token.auth", level="INFO") as logs:
             self.client.post(
                 "/graphql/",
                 data={"query": self.ME},
                 content_type="application/json",
-                REMOTE_ADDR="10.42.0.1",
-                HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.9",
-                HTTP_AUTHORIZATION=f"Bearer {token.secret}",
+                REMOTE_ADDR=remote_addr,
+                HTTP_X_FORWARDED_FOR=forwarded_for,
+                HTTP_AUTHORIZATION=f"Bearer {secret}",
             )
-        assert logs.records[0].context["ip"] == "203.0.113.9"  # type: ignore[reportAttributeAccessIssue]
+        return logs.records[0].context  # type: ignore[reportAttributeAccessIssue]
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=TRUSTED_PROXY_NETWORKS)
+    def test_audit_log_ip_is_resolved_client_ip(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "203.0.113.66, 203.0.113.9, 192.0.2.10")
+        assert context["ip"] == "203.0.113.9"
+        assert "remote_addr" not in context
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=TRUSTED_PROXY_NETWORKS)
+    def test_audit_log_unresolved_ip_keeps_remote_addr(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "unknown, 192.0.2.10")
+        assert context["ip"] is None
+        assert context["remote_addr"] == "198.51.100.20"
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=())
+    def test_audit_log_ip_untrusted_peer_ignores_forwarded_for(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "203.0.113.9")
+        assert context["ip"] == "198.51.100.20"
 
     def test_bearer_scheme_parsing(self):
         token = ApiTokenFactory.create()

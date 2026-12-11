@@ -2,7 +2,9 @@ import dataclasses
 import datetime
 import logging
 import typing
+from collections.abc import Sequence
 
+from django.conf import settings
 from django.db import models
 from django.http import HttpRequest, HttpResponseServerError, JsonResponse
 from django.http.response import HttpResponseBase
@@ -13,6 +15,7 @@ from strawberry.types.execution import PreExecutionError
 
 from main.graphql.errors import REQUEST_EXCEPTIONS, classify_request_error
 from main.logging import log_extra
+from utils.network import IPAddress, IPNetwork, in_networks, parse_ip_address
 
 from .models import ApiToken
 
@@ -103,13 +106,58 @@ async def touch_last_used_at(token: ApiToken):
     )
 
 
+def resolve_client_ip(
+    remote_addr: str | None,
+    forwarded_for: str | None,
+    trusted: Sequence[IPNetwork],
+) -> IPAddress | None:
+    """
+    The client IP behind the trusted proxies, failing closed (None) when it can't be determined.
+
+    A peer (`remote_addr`) outside `trusted` is the client and `forwarded_for` is ignored. Otherwise the comma-separated
+    `forwarded_for` entries are walked from the right, skipping trusted proxy hops; the first untrusted entry is the
+    client. Entries left of it can be set by the client and are never read.
+
+    Returns None when `remote_addr` is missing or not an IP, when a trusted peer sent no `forwarded_for`, when an entry
+    reached in the walk is not a bare IP (empty, `unknown`, with a port, ...), or when every entry is trusted.
+    IPv4-mapped IPv6 addresses are compared and returned as IPv4.
+    """
+    peer = parse_ip_address(remote_addr)
+    if peer is None:
+        return None
+    if not in_networks(peer, trusted):
+        return peer
+    if not forwarded_for:
+        return None
+    for entry in reversed(forwarded_for.split(",")):
+        address = parse_ip_address(entry.strip())
+        if address is None:
+            return None
+        if not in_networks(address, trusted):
+            return address
+    return None
+
+
 def get_client_ip(request: HttpRequest) -> str | None:
     """
-    The rightmost X-Forwarded-For entry is the one added by our ingress; entries to its left come from the client.
+    The client IP of the request (see `resolve_client_ip`), trusting X-Forwarded-For only from the proxies in
+    `settings.TRUSTED_PROXY_NETWORKS`. None when it can't be determined. X-Real-IP and Forwarded are never read.
     """
-    if forwarded_for := request.META.get("HTTP_X_FORWARDED_FOR"):
-        return forwarded_for.split(",")[-1].strip()
-    return request.META.get("REMOTE_ADDR")
+    address = resolve_client_ip(
+        request.META.get("REMOTE_ADDR"),
+        request.META.get("HTTP_X_FORWARDED_FOR"),
+        typing.cast("tuple[IPNetwork, ...]", settings.TRUSTED_PROXY_NETWORKS),
+    )
+    return None if address is None else str(address)
+
+
+def client_ip_log_context(request: HttpRequest) -> dict[str, str | None]:
+    """
+    `ip` is the client IP; when it can't be determined, `remote_addr` keeps the peer address.
+    """
+    if (ip := get_client_ip(request)) is not None:
+        return {"ip": ip}
+    return {"ip": None, "remote_addr": request.META.get("REMOTE_ADDR")}
 
 
 class AuditResult:
@@ -193,7 +241,7 @@ def log_token_request(request: HttpRequest, token: ApiToken, response: HttpRespo
         "token_id": token.pk,
         "user_id": token.user_id,
         "operation_name": audit.operation_name,
-        "ip": get_client_ip(request),
+        **client_ip_log_context(request),
         "status": response.status_code,
         "result": audit.result,
     }
@@ -216,7 +264,7 @@ def log_auth_failure(request: HttpRequest, error: ApiTokenAuthError):
                 "token_id": error.token.pk if error.token else None,
                 "user_id": error.token.user_id if error.token else None,
                 "token_prefix": get_secret_prefix(secret),
-                "ip": get_client_ip(request),
+                **client_ip_log_context(request),
                 "status": 401,
                 "result": AuditResult.UNAUTHORIZED,
                 "code": error.code,

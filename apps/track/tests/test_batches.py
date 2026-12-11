@@ -3,6 +3,7 @@ import typing
 
 from django.contrib.auth.models import Permission
 from django.db import connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from ulid import ULID
@@ -15,6 +16,7 @@ from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 from apps.user.factories import UserFactory
 from main.tests import TestCase
+from utils.network import parse_networks
 
 S = ApiTokenScope
 State = TimeEntryBatch.State
@@ -152,6 +154,10 @@ PERMISSION_DENIED = "Only users who can manage all time entries can access this"
 
 def new_client_id() -> str:
     return str(ULID())
+
+
+# The test client connects from 127.0.0.1; trusting it makes X-Forwarded-For name the client
+TEST_CLIENT_PROXY = parse_networks(["127.0.0.1"], "TRUSTED_PROXY_NETWORKS")
 
 
 class BatchTestCase(TestCase):
@@ -311,6 +317,7 @@ class TestBatchAccess(BatchTestCase):
             assert self.error_messages(content) == {PERMISSION_DENIED}, (query, content)
         assert not TimeEntryBatch.objects.exists()
 
+    @override_settings(TRUSTED_PROXY_NETWORKS=TEST_CLIENT_PROXY)
     def test_token_plan_and_apply_record_provenance(self):
         token = ApiTokenFactory.create(user=self.manager, name="Reallocation script", scopes=[S.TIME_ENTRY_WRITE.value])
         authorization = f"Bearer {token.secret}"
@@ -368,6 +375,7 @@ class TestBatchAccess(BatchTestCase):
         assert (batch.api_token, batch.api_token_name) == (None, "Reallocation script")
         assert (batch.applied_api_token, batch.applied_api_token_name) == (None, "Apply script")
 
+    @override_settings(TRUSTED_PROXY_NETWORKS=TEST_CLIENT_PROXY)
     def test_token_failed_apply_records_provenance(self):
         self.force_login(self.manager)
         batch = self.plan_ok()
