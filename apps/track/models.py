@@ -125,6 +125,9 @@ class TimeEntry(models.Model):
         permissions = [
             ("manage_all_time_entries", _("Can read and change the time entries of all users through the API")),
         ]
+        indexes = [
+            models.Index(fields=["date", "user"]),
+        ]
 
     @typing.override
     def __str__(self):
