@@ -76,11 +76,14 @@ Proxy settings:
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
-| `time_entry:read` | Every user's time entries (`timeEntries`, paginated). Includes `my_time_entry:read`, the scope of `TimeEntryType` |
+| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType` |
 | `time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `time_entry:read` |
 | `time_entry_audit:read` | The record of time entry batches (`timeEntryBatches`, `timeEntryBatchItems`) |
+| `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
 
-`time_entry:read`, `time_entry:write` and `time_entry_audit:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md).
+`time_entry:read`, `time_entry:write`, `time_entry_audit:read` and `leave:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md) and [time-entry-analytics.md](time-entry-analytics.md).
+
+`leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 
 - A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
@@ -100,7 +103,9 @@ Proxy settings:
 1. The field tag, if the field has one.
 2. The type tag of the field's return type, after unwrapping lists and non-null. For an interface return type, the interface and every type that implements it. For a union, every member type. The concrete type is only known after the field resolves, so the token needs the scopes of all of them.
 
-Fields that return scalars or enums are covered by their parent's type tag. Values computed from the holiday calendar (`dailySummary.isHoliday`/`targetMinutes`, `DeadlineType.totalDays`/`usedDays`/`remainingDays`) don't require `event:read`. A scalar field that exposes another resource's data needs its own field tag, e.g. `UserType.leaveToday` is tagged `journal:read`.
+Fields that return scalars or enums are covered by their parent's type tag. Values computed from the holiday calendar (`dailySummary.isHoliday`/`targetMinutes`, `DeadlineType.totalDays`/`usedDays`/`remainingDays`) don't require `event:read`. A scalar field that exposes another resource's data needs its own field tag, e.g. `UserType.leaveToday` is tagged `journal:read`, and `TimeEntryAggregateRowType.projectId` is tagged `project:read`.
+
+Arguments can expose another resource's data too: grouping `timeEntryAggregates` by `PROJECT` splits its rows by project even when `projectId` isn't selected. Such resolvers call `check_token_scopes(info, ...)` (`apps/api_token/scopes.py`), which raises the same `missing_scope` error. It covers the `groupBy` dimensions `DEPARTMENT` (`user:read`), `PROJECT`, `CONTRACT` and `CLIENT` (`project:read`), and the `TimeEntryFilter` filters `departments` (`user:read`) and `clients` (`project:read`).
 
 So `myTimeEntries { task { contract { project { id } } } user { id } }` needs `my_time_entry:read` (the root field and `TimeEntryType`), `project:read` (`TaskType`, `ContractType`, `ProjectType`) and `user:read` (`UserType`).
 
@@ -176,8 +181,12 @@ These apply to every request, session or token (`main/graphql/limits.py`, `main/
 | Nested introspection lists (`fields`, `interfaces`, `possibleTypes`, `inputFields`) | 2 | `Maximum introspection depth exceeded` |
 | Tokens per document | 500 | `Syntax Error: Document contains more than 500 tokens. Parsing aborted.` |
 | `dailySummary` date range | 366 days | `Date range can be at most 366 days.` |
+| `timeEntryAggregates` date range | 731 days | `Date range can be at most 731 days.` (`limit`: `date_range`) |
+| `userAvailabilities` date range | 366 days | `Date range can be at most 366 days.` (`limit`: `date_range`) |
+| `timeEntryAggregates` dimensions | 4 | `groupBy can have at most 4 dimensions.` (`limit`: `group_by`) |
+| `timeEntryAggregates` page size | 5000 rows (1000 by default) | A larger `limit` returns 5000 rows; the response's `limit` is the page size used |
 
-Depth and aliases are counted per operation with every fragment spread expanded (each fragment is measured once, so the check is linear in the document size). Limit errors have `extensions = {"code": "limit_exceeded", "limit": "depth" | "aliases" | "introspection_depth" | "tokens"}` and are returned before the operation runs.
+Depth and aliases are counted per operation with every fragment spread expanded (each fragment is measured once, so the check is linear in the document size). Limit errors have `extensions = {"code": "limit_exceeded", "limit": "depth" | "aliases" | "introspection_depth" | "tokens"}` and are returned before the operation runs. The `date_range` and `group_by` limit errors of `timeEntryAggregates` and `userAvailabilities` have the same `code`, but are field errors: the operation runs and that field is `null`.
 
 The web app's largest operation has depth 6, no aliases and about 130 tokens. The standard introspection query (GraphiQL, codegen; graphql-js and graphql-core `getIntrospectionQuery` with all options) has about 210 tokens, introspection depth 14 and one introspection list level. The introspection list limit matches graphql-js `MaxIntrospectionDepthRule`: those lists branch, so each nested level multiplies the response size.
 
