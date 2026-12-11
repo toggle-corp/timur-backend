@@ -666,6 +666,21 @@ type PrivateQuery {
   """
   timeEntryBatchItems(filters: TimeEntryBatchItemFilter, order: TimeEntryBatchItemOrder, pagination: OffsetPaginationInput): TimeEntryBatchItemTypeCountList!
 
+  """
+  Sums of the time entries of all users, grouped by up to 4 dimensions. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 731 days. Returns at most 5000 rows per page (1000 without pagination).
+  """
+  timeEntryAggregates(
+    dateGte: Date!
+    dateLte: Date!
+    groupBy: [TimeEntryAggregateGroupByEnum!]!
+    filters: TimeEntryFilter = null
+    having: TimeEntryAggregateHavingInput = null
+
+    """Applied in order, then the group keys ascending"""
+    order: [TimeEntryAggregateOrderInput!] = null
+    pagination: OffsetPaginationInput = null
+  ): TimeEntryAggregateListType!
+
   """Return all UnArchived contracts"""
   allActiveContracts: [ContractType!]!
 
@@ -846,6 +861,132 @@ scalar Time
 
 """The `TimeDuration` scalar type represents Duration values in minutes"""
 scalar TimeDuration
+
+enum TimeEntryAggregateGroupByEnum {
+  USER
+
+  """Department of the user"""
+  DEPARTMENT
+
+  """Project of the task's contract"""
+  PROJECT
+
+  """Contract of the task"""
+  CONTRACT
+  TASK
+
+  """Client of the project"""
+  CLIENT
+  DATE
+
+  """Monday of the ISO week"""
+  WEEK
+
+  """First day of the month"""
+  MONTH
+  YEAR
+
+  """ISO weekday: 1 (Monday) to 7 (Sunday)"""
+  WEEKDAY
+  TYPE
+  STATUS
+  IS_BILLABLE
+}
+
+"""
+Conditions on the totals of each group. Groups that fail any are left out.
+"""
+input TimeEntryAggregateHavingInput {
+  totalMinutesGt: Int
+  totalMinutesLt: Int
+  entryCountGt: Int
+}
+
+type TimeEntryAggregateListType {
+  limit: Int!
+  offset: Int!
+
+  """Number of groups, across all pages"""
+  totalRows: Int!
+  rows: [TimeEntryAggregateRowType!]!
+
+  """
+  Sums of every entry that matches the date range and filters, before having. No group keys.
+  """
+  totals: TimeEntryAggregateRowType!
+}
+
+enum TimeEntryAggregateOrderFieldEnum {
+  """Group keys, in groupBy order"""
+  KEYS
+  ENTRY_COUNT
+  TOTAL_MINUTES
+  ADJUSTED_MINUTES
+  BILLABLE_MINUTES
+  USER_COUNT
+  PROJECT_COUNT
+  DAY_COUNT
+}
+
+input TimeEntryAggregateOrderInput {
+  field: TimeEntryAggregateOrderFieldEnum!
+  direction: Ordering! = ASC
+}
+
+"""
+Sums of a group of time entries. Group keys are empty when their dimension is not in groupBy.
+"""
+type TimeEntryAggregateRowType {
+  userId: ID
+  department: UserDepartmentTypeEnum
+  projectId: ID
+  contractId: ID
+  taskId: ID
+  clientId: ID
+  date: Date
+
+  """Monday of the ISO week"""
+  week: Date
+
+  """First day of the month"""
+  month: Date
+  year: Int
+
+  """ISO weekday: 1 (Monday) to 7 (Sunday)"""
+  weekday: Int
+  type: TimeEntryTypeEnum
+  status: TimeEntryStatusEnum
+  isBillable: Boolean
+  entryCount: Int!
+
+  """Sum of duration. Empty durations count as 0."""
+  totalMinutes: Int!
+
+  """Sum of duration + duration adjustment"""
+  adjustedMinutes: Int!
+
+  """Sum of duration + duration adjustment of billable entries"""
+  billableMinutes: Int!
+
+  """Entries with an empty or zero duration"""
+  emptyDurationCount: Int!
+
+  """Distinct users"""
+  userCount: Int!
+
+  """Distinct projects"""
+  projectCount: Int!
+
+  """Distinct dates"""
+  dayCount: Int!
+  firstDate: Date
+  lastDate: Date
+  user: UserType
+  project: ProjectType
+  contract: ContractType
+  task: TaskType
+  client: ClientType
+}
 
 enum TimeEntryBatchAuthMethodEnum {
   SESSION
@@ -1108,6 +1249,8 @@ input TimeEntryFilter {
   id: IDBaseFilterLookup
   task: DjangoModelFilterInput
   date: DateDateFilterLookup
+  duration: IntComparisonFilterLookup
+  description: StrFilterLookup
   AND: TimeEntryFilter
   OR: TimeEntryFilter
   NOT: TimeEntryFilter
@@ -1122,6 +1265,16 @@ input TimeEntryFilter {
   projects: [ID!]
   contracts: [ID!]
   tasks: [ID!]
+
+  """Departments of the entries' users. Tokens need user:read."""
+  departments: [UserDepartmentTypeEnum!]
+
+  """Clients of the entries' projects. Tokens need project:read."""
+  clients: [ID!]
+
+  """ISO weekdays of the entries' dates: 1 (Monday) to 7 (Sunday)"""
+  weekdays: [Int!]
+  isBillable: Boolean
 }
 
 input TimeEntryOrder {

@@ -1,22 +1,31 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
+from asgiref.sync import sync_to_async
 from django.db.models import IntegerField, Sum, Value
 from django.db.models.functions import Coalesce
 from graphql import GraphQLError
+from strawberry_django.pagination import OffsetPaginationInput
 
 from apps.api_token.scopes import ApiTokenScope, field_scope
 from main.graphql.context import Info
 from utils.strawberry.paginations import CountList, pagination_field
 
+from . import aggregates
+from .aggregates import TimeEntryAggregateHavingInput, TimeEntryAggregateOrderInput
+from .enums import TimeEntryAggregateGroupByEnum
 from .filters import ContractFilter, TaskFilter, TimeEntryBatchFilter, TimeEntryBatchItemFilter, TimeEntryFilter
+from .models import TimeEntry
 from .orders import ContractOrder, TaskOrder, TimeEntryBatchItemOrder, TimeEntryBatchOrder, TimeEntryOrder
 from .permissions import time_entry_managers_only
 from .types import (
     ContractType,
     DailySummaryType,
     TaskType,
+    TimeEntryAggregateListType,
+    TimeEntryAggregateRowType,
     TimeEntryBatchItemType,
     TimeEntryBatchType,
     TimeEntryType,
@@ -74,6 +83,50 @@ class PrivateQuery:
         extensions=[time_entry_managers_only()],
         metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
     )
+
+    @strawberry_django.field(
+        description=(
+            "Sums of the time entries of all users, grouped by up to"
+            f" {aggregates.MAX_GROUP_BY} dimensions. Superusers and users who can manage all time entries only."
+            f" dateGte..dateLte covers at most {aggregates.MAX_DAYS} days. Returns at most {aggregates.MAX_LIMIT}"
+            f" rows per page ({aggregates.DEFAULT_LIMIT} without pagination)."
+        ),
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
+    )
+    async def time_entry_aggregates(
+        self,
+        info: Info,
+        date_gte: datetime.date,
+        date_lte: datetime.date,
+        group_by: list[TimeEntryAggregateGroupByEnum],
+        filters: TimeEntryFilter | None = None,
+        having: TimeEntryAggregateHavingInput | None = None,
+        order: typing.Annotated[
+            list[TimeEntryAggregateOrderInput] | None,
+            strawberry.argument(description="Applied in order, then the group keys ascending"),
+        ] = None,
+        pagination: OffsetPaginationInput | None = None,
+    ) -> TimeEntryAggregateListType:
+        aggregates.validate_arguments(info, date_gte, date_lte, group_by)
+        result = await sync_to_async(aggregates.aggregate_time_entries)(
+            info,
+            TimeEntry.objects.all(),
+            date_gte=date_gte,
+            date_lte=date_lte,
+            group_by=group_by,
+            filters=filters,
+            having=having,
+            order=order,
+            pagination=pagination,
+        )
+        return TimeEntryAggregateListType(
+            limit=result.limit,
+            offset=result.offset,
+            total_rows=result.total_rows,
+            rows=[TimeEntryAggregateRowType.from_row(row) for row in result.rows],
+            totals=TimeEntryAggregateRowType.from_row(result.totals),
+        )
 
     # Unbounded ----------------------------
     @strawberry_django.field(description="Return all UnArchived contracts", metadata=field_scope(ApiTokenScope.PROJECT_READ))

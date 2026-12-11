@@ -284,6 +284,28 @@ def is_scope_denial(error: GraphQLError) -> bool:
     return (error.extensions or {}).get("code") in SCOPE_DENIAL_CODES
 
 
+def missing_scope_error(missing: list[str]) -> GraphQLError:
+    return GraphQLError(
+        f"missing scope: {', '.join(missing)}",
+        extensions={"code": "missing_scope", "scopes": missing},
+    )
+
+
+def check_token_scopes(info, *scopes: ApiTokenScope) -> None:
+    """
+    Raise the missing scope error when a token request lacks one of `scopes`. Session requests pass.
+    For arguments that expose another resource's data, which the field and type tags can't cover.
+    """
+    request = getattr(info.context, "request", None)
+    token = getattr(request, "api_token", None)
+    if token is None:
+        return
+    token_scopes = with_implied_scopes(token.scopes)
+    missing = sorted({scope.value for scope in scopes if scope.value not in token_scopes})
+    if missing:
+        raise missing_scope_error(missing)
+
+
 class ApiTokenScopeExtension(SchemaExtension):
     """
     Checks the scopes of API token requests for every resolved field. Session requests pass through.
@@ -302,8 +324,5 @@ class ApiTokenScopeExtension(SchemaExtension):
         token_scopes = with_implied_scopes(token.scopes)
         missing = sorted(scope.value for scope in requirement if scope.value not in token_scopes)
         if missing:
-            raise GraphQLError(
-                f"missing scope: {', '.join(missing)}",
-                extensions={"code": "missing_scope", "scopes": missing},
-            )
+            raise missing_scope_error(missing)
         return _next(root, info, *args, **kwargs)

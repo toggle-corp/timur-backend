@@ -399,6 +399,101 @@ class TestTimeEntriesScope(ScopeTestCase):
         assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
 
 
+class TestTimeEntryAggregatesScope(ScopeTestCase):
+    QUERY = """
+        query ($groupBy: [TimeEntryAggregateGroupByEnum!]!, $filters: TimeEntryFilter) {
+          private {
+            timeEntryAggregates(dateGte: "2024-01-01", dateLte: "2024-01-31", groupBy: $groupBy, filters: $filters) {
+              totalRows
+              rows {
+                userId
+                taskId
+                totalMinutes
+              }
+            }
+          }
+        }
+    """
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.user.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+
+    def _query(self, scopes: list[ApiTokenScope], group_by: list[str], filters: dict | None = None) -> dict:
+        return self.token_query(self.QUERY, scopes, variables={"groupBy": group_by, "filters": filters})
+
+    def test_needs_time_entry_read(self):
+        content = self._query([S.MY_TIME_ENTRY_READ], ["USER", "TASK", "DATE"])
+        assert self.error_messages(content) == {"missing scope: time_entry:read"}
+        for scopes in ([S.TIME_ENTRY_READ], [S.TIME_ENTRY_WRITE]):
+            content = self._query(scopes, ["USER", "TASK", "DATE"])
+            assert "errors" not in content, (scopes, content)
+            assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1
+
+    def test_needs_permission(self):
+        self.user.user_permissions.clear()
+        content = self._query([S.TIME_ENTRY_READ], ["USER"])
+        assert content["data"] is None
+        assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
+
+    def test_group_by_other_resources_needs_their_scope(self):
+        for group_by, scope in (
+            ("DEPARTMENT", S.USER_READ),
+            ("PROJECT", S.PROJECT_READ),
+            ("CONTRACT", S.PROJECT_READ),
+            ("CLIENT", S.PROJECT_READ),
+        ):
+            content = self._query([S.TIME_ENTRY_READ], ["USER", group_by])
+            assert self.error_messages(content) == {f"missing scope: {scope.value}"}, group_by
+            assert content["data"] is None
+            content = self._query([S.TIME_ENTRY_READ, scope], ["USER", group_by])
+            assert "errors" not in content, (group_by, content)
+
+    def test_filters_on_other_resources_need_their_scope(self):
+        client_id = self.gID(self.task.contract.project.project_client_id)
+        for filters, scope in (
+            ({"departments": ["DEVELOPMENT"]}, S.USER_READ),
+            ({"clients": [client_id]}, S.PROJECT_READ),
+        ):
+            content = self._query([S.TIME_ENTRY_READ], ["USER"], filters)
+            assert self.error_messages(content) == {f"missing scope: {scope.value}"}, filters
+            content = self._query([S.TIME_ENTRY_READ, scope], ["USER"], filters)
+            assert "errors" not in content, (filters, content)
+        # Also on timeEntries
+        content = self.token_query(
+            "query ($filters: TimeEntryFilter) { private { timeEntries(filters: $filters) { count } } }",
+            [S.TIME_ENTRY_READ],
+            variables={"filters": {"departments": ["DEVELOPMENT"]}},
+        )
+        assert self.error_messages(content) == {"missing scope: user:read"}
+
+    def test_keys_and_objects_of_other_resources_need_their_scope(self):
+        for field, scope in (
+            ("department", S.USER_READ),
+            ("projectId", S.PROJECT_READ),
+            ("contractId", S.PROJECT_READ),
+            ("clientId", S.PROJECT_READ),
+            ("user { id }", S.USER_READ),
+            ("project { id }", S.PROJECT_READ),
+            ("task { id }", S.PROJECT_READ),
+            ("client { id }", S.PROJECT_READ),
+        ):
+            query = (
+                'query { private { timeEntryAggregates(dateGte: "2024-01-01", dateLte: "2024-01-31", groupBy: [USER])'
+                f" {{ totals {{ {field} }} }} }} }}"
+            )
+            content = self.token_query(query, [S.TIME_ENTRY_READ])
+            assert self.error_messages(content) == {f"missing scope: {scope.value}"}, field
+            content = self.token_query(query, [S.TIME_ENTRY_READ, scope])
+            assert "errors" not in content, (field, content)
+
+    def test_session_requests_have_no_scope_checks(self):
+        self.force_login(self.user)
+        content = self.query_check(self.QUERY, variables={"groupBy": ["USER", "PROJECT", "DEPARTMENT", "CLIENT"]})
+        assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1
+
+
 class TestImpliedScopes(TestCase):
     def test_write_implies_read(self):
         assert with_implied_scopes(["journal:write", "event:read"]) == {"journal:write", "journal:read", "event:read"}

@@ -3,6 +3,10 @@ import strawberry_django
 from django.db import models
 from django.utils import timezone
 
+from apps.api_token.scopes import ApiTokenScope, check_token_scopes
+from apps.user.enums import UserDepartmentTypeEnum
+from main.graphql.context import Info
+
 from .enums import (
     TimeEntryBatchItemActionEnum,
     TimeEntryBatchStateEnum,
@@ -41,6 +45,8 @@ class TimeEntryFilter:
     id: strawberry.auto
     task: strawberry.auto
     date: strawberry.auto
+    duration: strawberry.auto
+    description: strawberry.auto
 
     @strawberry_django.filter_field
     def date_gte(
@@ -133,6 +139,46 @@ class TimeEntryFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}task__in": value})
+
+    @strawberry_django.filter_field(description="Departments of the entries' users. Tokens need user:read.")
+    def departments(
+        self,
+        info: Info,
+        queryset: models.QuerySet,
+        value: list[UserDepartmentTypeEnum],  # type: ignore[reportInvalidTypeForm]
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.USER_READ)
+        return queryset, models.Q(**{f"{prefix}user__department__in": value})
+
+    @strawberry_django.filter_field(description="Clients of the entries' projects. Tokens need project:read.")
+    def clients(
+        self,
+        info: Info,
+        queryset: models.QuerySet,
+        value: list[strawberry.ID],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
+        return queryset, models.Q(**{f"{prefix}task__contract__project__project_client__in": value})
+
+    @strawberry_django.filter_field(description="ISO weekdays of the entries' dates: 1 (Monday) to 7 (Sunday)")
+    def weekdays(
+        self,
+        queryset: models.QuerySet,
+        value: list[int],
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}date__iso_week_day__in": value})
+
+    @strawberry_django.filter_field
+    def is_billable(
+        self,
+        queryset: models.QuerySet,
+        value: bool,
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}is_billable": value})
 
 
 @strawberry_django.filters.filter(TimeEntryBatch, lookups=True)

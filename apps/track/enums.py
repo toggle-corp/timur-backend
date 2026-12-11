@@ -46,3 +46,33 @@ enum_map = {
         (TimeEntryBatchItem.action, TimeEntryBatchItemActionEnum),
     )
 }
+
+
+@strawberry.enum
+class TimeEntryAggregateGroupByEnum(Enum):
+    USER = "user"
+    DEPARTMENT = strawberry.enum_value("department", description="Department of the user")
+    PROJECT = strawberry.enum_value("project", description="Project of the task's contract")
+    CONTRACT = strawberry.enum_value("contract", description="Contract of the task")
+    TASK = "task"
+    CLIENT = strawberry.enum_value("client", description="Client of the project")
+    DATE = "date"
+    WEEK = strawberry.enum_value("week", description="Monday of the ISO week")
+    MONTH = strawberry.enum_value("month", description="First day of the month")
+    YEAR = "year"
+    WEEKDAY = strawberry.enum_value("weekday", description="ISO weekday: 1 (Monday) to 7 (Sunday)")
+    TYPE = "type"
+    STATUS = "status"
+    IS_BILLABLE = "is_billable"
+
+
+@strawberry.enum
+class TimeEntryAggregateOrderFieldEnum(Enum):
+    KEYS = strawberry.enum_value("keys", description="Group keys, in groupBy order")
+    ENTRY_COUNT = "entry_count"
+    TOTAL_MINUTES = "total_minutes"
+    ADJUSTED_MINUTES = "adjusted_minutes"
+    BILLABLE_MINUTES = "billable_minutes"
+    USER_COUNT = "user_count"
+    PROJECT_COUNT = "project_count"
+    DAY_COUNT = "day_count"

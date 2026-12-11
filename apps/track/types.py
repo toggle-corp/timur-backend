@@ -5,17 +5,19 @@ import strawberry
 import strawberry_django
 from django.db import models
 
-from apps.api_token.scopes import ApiTokenScope, ScopeTag, type_scope
+from apps.api_token.scopes import ApiTokenScope, ScopeTag, field_scope, type_scope
 from apps.common.types import ClientIdMixin, UserResourceTypeMixin
 from apps.journal.enums import JournalLeaveTypeEnum, JournalWorkFromHomeTypeEnum
-from apps.project.types import ProjectType
+from apps.project.types import ClientType, ProjectType
+from apps.user.enums import UserDepartmentTypeEnum
+from apps.user.models import User
 from apps.user.types import UserType
 from main.graphql.context import Info
 from utils.common import get_queryset_for_model
 from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import GenericScalar, TimeDuration, string_field
 
-from .enums import TimeEntryBatchStateEnum
+from .enums import TimeEntryBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
 from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
 
 
@@ -225,3 +227,121 @@ class TimeEntryBatchMutationResponseType:
     ok: bool = True
     errors: list[TimeEntryBatchErrorType] = strawberry.field(default_factory=list)
     result: TimeEntryBatchWithItemsType | None = None
+
+
+def _id(value: int | None) -> strawberry.ID | None:
+    return None if value is None else strawberry.ID(str(value))
+
+
+@type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
+@strawberry.type(
+    description="Sums of a group of time entries. Group keys are empty when their dimension is not in groupBy.",
+)
+class TimeEntryAggregateRowType:
+    # Group keys
+    user_id: strawberry.ID | None = None
+    department: UserDepartmentTypeEnum | None = strawberry.field(  # type: ignore[reportInvalidTypeForm]
+        default=None,
+        metadata=field_scope(ApiTokenScope.USER_READ),
+    )
+    project_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
+    contract_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
+    task_id: strawberry.ID | None = None
+    client_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
+    date: datetime.date | None = None
+    week: datetime.date | None = strawberry.field(default=None, description="Monday of the ISO week")
+    month: datetime.date | None = strawberry.field(default=None, description="First day of the month")
+    year: int | None = None
+    weekday: int | None = strawberry.field(default=None, description="ISO weekday: 1 (Monday) to 7 (Sunday)")
+    type: TimeEntryTypeEnum | None = None  # type: ignore[reportInvalidTypeForm]
+    status: TimeEntryStatusEnum | None = None  # type: ignore[reportInvalidTypeForm]
+    is_billable: bool | None = None
+
+    # Metrics
+    entry_count: int = 0
+    total_minutes: int = strawberry.field(default=0, description="Sum of duration. Empty durations count as 0.")
+    adjusted_minutes: int = strawberry.field(default=0, description="Sum of duration + duration adjustment")
+    billable_minutes: int = strawberry.field(
+        default=0,
+        description="Sum of duration + duration adjustment of billable entries",
+    )
+    empty_duration_count: int = strawberry.field(default=0, description="Entries with an empty or zero duration")
+    user_count: int = strawberry.field(default=0, description="Distinct users")
+    project_count: int = strawberry.field(default=0, description="Distinct projects")
+    day_count: int = strawberry.field(default=0, description="Distinct dates")
+    first_date: datetime.date | None = None
+    last_date: datetime.date | None = None
+
+    @classmethod
+    def from_row(cls, row: dict) -> "TimeEntryAggregateRowType":
+        department = row.get("key_department")
+        type_ = row.get("key_type")
+        status = row.get("key_status")
+        return cls(
+            user_id=_id(row.get("key_user")),
+            department=None if department is None else User.Department(department),
+            project_id=_id(row.get("key_project")),
+            contract_id=_id(row.get("key_contract")),
+            task_id=_id(row.get("key_task")),
+            client_id=_id(row.get("key_client")),
+            date=row.get("key_date"),
+            week=row.get("key_week"),
+            month=row.get("key_month"),
+            year=row.get("key_year"),
+            weekday=row.get("key_weekday"),
+            type=None if type_ is None else TimeEntry.Type(type_),
+            status=None if status is None else TimeEntry.Status(status),
+            is_billable=row.get("key_is_billable"),
+            entry_count=row["entry_count"],
+            total_minutes=row["total_minutes"],
+            adjusted_minutes=row["adjusted_minutes"],
+            billable_minutes=row["billable_minutes"],
+            empty_duration_count=row["empty_duration_count"],
+            user_count=row["user_count"],
+            project_count=row["project_count"],
+            day_count=row["day_count"],
+            first_date=row["first_date"],
+            last_date=row["last_date"],
+        )
+
+    @strawberry.field
+    async def user(self, info: Info) -> UserType | None:
+        if self.user_id is None:
+            return None
+        return await info.context.dl.user.load_user.load(int(self.user_id))
+
+    @strawberry.field
+    async def project(self, info: Info) -> ProjectType | None:
+        if self.project_id is None:
+            return None
+        return await info.context.dl.project.load_project.load(int(self.project_id))
+
+    @strawberry.field
+    async def contract(self, info: Info) -> ContractType | None:
+        if self.contract_id is None:
+            return None
+        return await info.context.dl.track.load_contract.load(int(self.contract_id))
+
+    @strawberry.field
+    async def task(self, info: Info) -> TaskType | None:
+        if self.task_id is None:
+            return None
+        return await info.context.dl.track.load_task.load(int(self.task_id))
+
+    @strawberry.field
+    async def client(self, info: Info) -> ClientType | None:
+        if self.client_id is None:
+            return None
+        return await info.context.dl.project.load_client.load(int(self.client_id))
+
+
+@type_scope(ScopeTag.NO_SCOPE)
+@strawberry.type
+class TimeEntryAggregateListType:
+    limit: int
+    offset: int
+    total_rows: int = strawberry.field(description="Number of groups, across all pages")
+    rows: list[TimeEntryAggregateRowType]
+    totals: TimeEntryAggregateRowType = strawberry.field(
+        description="Sums of every entry that matches the date range and filters, before having. No group keys.",
+    )
