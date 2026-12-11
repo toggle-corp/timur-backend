@@ -57,6 +57,7 @@ class ApiTokenScope(models.TextChoices):
     TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
     TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
     TIME_ENTRY_AUDIT_READ = "time_entry_audit:read", _("Time entry audit: read")
+    LEAVE_READ = "leave:read", _("All users' leave and work from home: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -106,6 +107,10 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Read the record of bulk time entry changes made by every user. Only works for users with the permission"
         " to manage all time entries.",
     ),
+    ApiTokenScope.LEAVE_READ: _(
+        "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
 }
 
 
@@ -129,6 +134,12 @@ API_TOKEN_RESOURCES = {
     "time_entry_audit": (
         _("Time entry audit"),
         _("Record of bulk time entry changes. Only for users with the permission to manage all time entries."),
+    ),
+    "leave": (
+        _("All users' leave & WFH"),
+        _(
+            "Leave and work-from-home days of every user. Only for users with the permission to manage all time entries.",
+        ),
     ),
 }
 
