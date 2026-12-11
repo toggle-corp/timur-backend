@@ -71,6 +71,8 @@ Filters (all optional, combined with AND):
 | `date` | `{exact}`, `{gte, lte}` or `{range: {start, end}}` (inclusive) |
 | `types`, `statuses` | `TimeEntryTypeEnum` / `TimeEntryStatusEnum` values |
 
+More filters (`departments`, `clients`, `weekdays`, `isBillable`, `duration`, `description`) are listed in [time-entry-analytics.md](time-entry-analytics.md#time-entry-filters). For sums (hours per user, project or month) use `timeEntryAggregates` from the same document instead of reading every entry.
+
 A page holds at most 1000 entries (50 without `pagination`); a larger `limit` returns 1000, and the response's `limit` is the page size used. `count` is the number of entries that match the filters, across all pages. Entries are newest first by default; `order: {id: ASC}` keeps the pages stable while entries are added. Read every page by raising `offset` until it reaches `count`:
 
 ```python
