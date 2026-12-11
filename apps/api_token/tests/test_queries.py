@@ -81,6 +81,7 @@ class TestMyApiTokens(TestCase):
             "TIME_ENTRY_READ",
             "TIME_ENTRY_WRITE",
             "TIME_ENTRY_AUDIT_READ",
+            "LEAVE_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
         resources = {item["key"]: (item["resource"], item["action"], item["resourceLabel"]) for item in items}
@@ -95,6 +96,7 @@ class TestMyApiTokens(TestCase):
             "TIME_ENTRY_READ": ("time_entry", "read", "All users' time entries"),
             "TIME_ENTRY_WRITE": ("time_entry", "write", "All users' time entries"),
             "TIME_ENTRY_AUDIT_READ": ("time_entry_audit", "read", "Time entry audit"),
+            "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
         }
 
     def test_other_enums_have_no_extra_fields(self):

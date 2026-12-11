@@ -17,6 +17,7 @@ enum ApiTokenScopeEnum {
   TIME_ENTRY_READ
   TIME_ENTRY_WRITE
   TIME_ENTRY_AUDIT_READ
+  LEAVE_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -695,6 +696,18 @@ type PrivateQuery {
   contract(pk: ID!): ContractType
   task(pk: ID!): TaskType
   journal(date: Date!): JournalType
+
+  """
+  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 366 days.
+  """
+  userAvailabilities(
+    dateGte: Date!
+    dateLte: Date!
+    users: [ID!] = null
+
+    """Only days with leave"""
+    leaveOnly: Boolean! = false
+  ): [UserAvailabilityType!]!
   events(filters: EventFilter, order: EventOrder, pagination: OffsetPaginationInput): EventTypeCountList!
   relativeEvents: [EventType!]!
 
@@ -1358,6 +1371,15 @@ input TimeEntryUpdateInput {
   duration: TimeDuration
   startTime: Time
   clientId: ID
+}
+
+"""Leave and work from home of a user on a day"""
+type UserAvailabilityType {
+  userId: ID!
+  date: Date!
+  leaveType: JournalLeaveTypeEnum
+  wfhType: JournalWorkFromHomeTypeEnum
+  user: UserType!
 }
 
 interface UserBaseType {

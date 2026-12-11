@@ -494,6 +494,52 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
         assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1
 
 
+class TestUserAvailabilitiesScope(ScopeTestCase):
+    QUERY = """
+        query {
+          private {
+            userAvailabilities(dateGte: "2024-01-01", dateLte: "2024-01-31") {
+              userId
+              date
+              leaveType
+            }
+          }
+        }
+    """
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.user.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+        Journal.objects.create(user=self.user, date=self.date, leave_type=Journal.LeaveType.FULL)
+
+    def test_needs_leave_read(self):
+        for scopes in ([S.JOURNAL_READ, S.USER_READ], [S.TIME_ENTRY_WRITE, S.TIME_ENTRY_AUDIT_READ]):
+            content = self.token_query(self.QUERY, scopes)
+            assert self.error_messages(content) == {"missing scope: leave:read"}, scopes
+        content = self.token_query(self.QUERY, [S.LEAVE_READ])
+        assert "errors" not in content, content
+        assert content["data"]["private"]["userAvailabilities"] == [
+            {"userId": self.gID(self.user.pk), "date": self.date.isoformat(), "leaveType": "FULL"},
+        ]
+
+    def test_user_needs_user_read(self):
+        query = 'query { private { userAvailabilities(dateGte: "2024-01-01", dateLte: "2024-01-31") { user { id } } } }'
+        content = self.token_query(query, [S.LEAVE_READ])
+        assert self.error_messages(content) == {"missing scope: user:read"}
+        content = self.token_query(query, [S.LEAVE_READ, S.USER_READ])
+        assert "errors" not in content, content
+
+    def test_needs_permission(self):
+        self.user.user_permissions.clear()
+        content = self.token_query(self.QUERY, [S.LEAVE_READ])
+        assert content["data"] is None
+        assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
+
+    def test_not_added_to_existing_scopes(self):
+        assert "leave:read" not in with_implied_scopes(scope.value for scope in S if scope != S.LEAVE_READ)
+
+
 class TestImpliedScopes(TestCase):
     def test_write_implies_read(self):
         assert with_implied_scopes(["journal:write", "event:read"]) == {"journal:write", "journal:read", "event:read"}
