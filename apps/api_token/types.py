@@ -24,6 +24,7 @@ class ApiTokenType:
 
     name = string_field(ApiToken.name)
     scopes = enum_field(ApiToken.scopes)
+    allowed_networks = enum_field(ApiToken.allowed_networks)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):

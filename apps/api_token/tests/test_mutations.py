@@ -36,6 +36,7 @@ class TestCreateApiToken(TestCase):
                       name
                       prefix
                       scopes
+                      allowedNetworks
                       status
                       expiresAt
                       lastUsedAt
@@ -187,6 +188,43 @@ class TestCreateApiToken(TestCase):
         response = self._create(name=f"  {'y' * 100}  ")
         assert response["ok"] is True
         assert response["result"]["token"]["name"] == "y" * 100
+
+    def test_allowed_networks(self):
+        self.force_login(self.user)
+        for index, (allowed_networks, expected) in enumerate(
+            [
+                (None, ["office"]),
+                ([], []),
+                (["OFFICE"], ["office"]),
+                (["OFFICE", "OFFICE"], ["office"]),
+            ],
+        ):
+            data = {} if allowed_networks is None else {"allowedNetworks": allowed_networks}
+            response = self._create(name=f"networks {index}", **data)
+            assert response["ok"] is True, (allowed_networks, response)
+            assert response["result"]["token"]["allowedNetworks"] == [value.upper() for value in expected]
+            token = ApiToken.objects.get(pk=response["result"]["token"]["id"])
+            assert token.allowed_networks == expected
+
+        response = self._create(name="null networks", allowedNetworks=None)
+        assert response["ok"] is False
+        assert self._error_fields(response) == {"allowedNetworks"}
+
+    def test_allowed_networks_rejects_unknown_alias(self):
+        self.force_login(self.user)
+        content = self.query_check(
+            self.Mutation.CREATE,
+            assert_errors=True,
+            variables={
+                "data": {
+                    "name": "unknown network",
+                    "scopes": ["MY_TIME_ENTRY_READ"],
+                    "expiresAt": utc_iso(in_days(30)),
+                    "allowedNetworks": ["ANYWHERE"],
+                },
+            },
+        )
+        assert content["data"] is None
 
     def test_scopes_required(self):
         self.force_login(self.user)

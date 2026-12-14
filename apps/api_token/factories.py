@@ -16,11 +16,13 @@ from .scopes import ApiTokenScope
 class ApiTokenFactory(DjangoModelFactory):
     """
     The plain-text token is available as `token.secret` on the created instance.
+    Tokens work from any network by default; pass `allowed_networks` to limit them.
     """
 
     user = factory.SubFactory(UserFactory)
     name = factory.Sequence(lambda n: f"Token-{n}")
     scopes = factory.LazyFunction(lambda: [ApiTokenScope.MY_TIME_ENTRY_READ.value])
+    allowed_networks = factory.LazyFunction(list)
     expires_at = factory.LazyFunction(lambda: timezone.now() + datetime.timedelta(days=30))
 
     class Meta:

@@ -130,6 +130,8 @@ app:
     SENTRY_PROFILE_SAMPLE_RATE: "0.2"
     # -- Proxies: IPs/CIDRs of every hop in front of the app (edge reverse proxy, ingress pods); X-Forwarded-For is read only from these
     # TRUSTED_PROXY_NETWORKS:
+    # -- API tokens: IPs/CIDRs of the office network (the `office` network alias of API tokens)
+    # API_TOKEN_OFFICE_NETWORKS:
     # -- Google SSO
     GOOGLE_SSO_ENABLED: "false"
     # GOOGLE_SSO_ALLOWED_DOMAINS: togglecorp.com
