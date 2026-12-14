@@ -118,9 +118,9 @@ class TestUserAvailabilitiesQuery(TestCase):
         assert "Cannot query field 'journalText'" in content["errors"][0]["message"]
 
     def test_date_range_limit(self):
-        assert len(self._availabilities(dateGte="2023-01-01", dateLte="2024-12-31")) == 5
-        content = self._availabilities(dateGte="2023-01-01", dateLte="2025-01-01", assert_errors=True)
+        assert len(self._availabilities(dateGte="2023-12-31", dateLte="2024-12-30")) == 5
+        content = self._availabilities(dateGte="2023-12-31", dateLte="2024-12-31", assert_errors=True)
         assert content["data"] is None
         assert [(error["message"], error["extensions"]) for error in content["errors"]] == [
-            ("Date range can be at most 731 days.", {"code": "limit_exceeded", "limit": "date_range"}),
+            ("Date range can be at most 366 days.", {"code": "limit_exceeded", "limit": "date_range"}),
         ]

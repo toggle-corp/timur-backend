@@ -698,7 +698,7 @@ type PrivateQuery {
   journal(date: Date!): JournalType
 
   """
-  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 731 days.
+  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 366 days.
   """
   userAvailabilities(
     dateGte: Date!
