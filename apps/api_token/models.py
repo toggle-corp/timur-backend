@@ -11,6 +11,8 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.user.models import User
 
+from . import networks
+from .networks import ApiTokenNetwork, default_allowed_networks
 from .scopes import ApiTokenScope
 
 
@@ -41,6 +43,12 @@ class ApiToken(models.Model):
     scopes = ArrayField(
         models.CharField(max_length=32, choices=ApiTokenScope.choices),
         default=list,
+    )
+    allowed_networks = ArrayField(
+        models.CharField(max_length=32, choices=ApiTokenNetwork.choices),
+        default=default_allowed_networks,
+        blank=True,
+        help_text=_("Network aliases the token can be used from. Empty means any network."),
     )
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
@@ -83,3 +91,6 @@ class ApiToken(models.Model):
         if self.expires_at <= now:
             return self.Status.EXPIRED
         return self.Status.ACTIVE
+
+    def is_network_allowed(self, client_ip: str | None) -> bool:
+        return networks.is_network_allowed(self.allowed_networks, client_ip)

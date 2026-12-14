@@ -99,6 +99,23 @@ class TestMyApiTokens(TestCase):
             "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
         }
 
+    def test_network_enum(self):
+        content = self.query_check("query { enums { ApiTokenAllowedNetworks { key label } } }")
+        assert content["data"]["enums"]["ApiTokenAllowedNetworks"] == [{"key": "OFFICE", "label": "Office network"}]
+
+    def test_lists_allowed_networks(self):
+        user = UserFactory.create()
+        office = ApiTokenFactory.create(user=user, allowed_networks=["office"])
+        anywhere = ApiTokenFactory.create(user=user, allowed_networks=[])
+        self.force_login(user)
+        tokens = self.query_check("query { private { myApiTokens { id allowedNetworks } } }")["data"]["private"][
+            "myApiTokens"
+        ]
+        assert {token["id"]: token["allowedNetworks"] for token in tokens} == {
+            self.gID(office.pk): ["OFFICE"],
+            self.gID(anywhere.pk): [],
+        }
+
     def test_other_enums_have_no_extra_fields(self):
         content = self.query_check(
             "query { enums { TimeEntryStatus { key label description } } }",

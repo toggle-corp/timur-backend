@@ -4,6 +4,11 @@ input ApiTokenCreateInput {
   name: String!
   scopes: [ApiTokenScopeEnum!]!
   expiresAt: DateTime!
+  allowedNetworks: [ApiTokenNetworkEnum!]
+}
+
+enum ApiTokenNetworkEnum {
+  OFFICE
 }
 
 enum ApiTokenScopeEnum {
@@ -35,6 +40,7 @@ type ApiTokenType {
   revokedAt: DateTime
   name: String!
   scopes: [ApiTokenScopeEnum!]!
+  allowedNetworks: [ApiTokenNetworkEnum!]!
   status: ApiTokenStatusEnum!
 }
 
@@ -57,6 +63,12 @@ type AppEnumCollection {
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
   ApiTokenStatus: [AppEnumCollectionApiTokenStatus!]!
+  ApiTokenAllowedNetworks: [AppEnumCollectionApiTokenAllowedNetworks!]!
+}
+
+type AppEnumCollectionApiTokenAllowedNetworks {
+  key: ApiTokenNetworkEnum!
+  label: String!
 }
 
 type AppEnumCollectionApiTokenScopes {
