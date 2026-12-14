@@ -170,5 +170,5 @@ query Leave($users: [ID!]) {
 - `leaveType` and `wfhType` are `FULL`, `FIRST_HALF`, `SECOND_HALF` or `null`. A day can have half-day leave and half-day work from home.
 - `users` limits the result to these user ids. `leaveOnly: true` leaves out days with work from home only.
 - The journal text is never returned.
-- `dateGte..dateLte` covers at most 731 days. A longer range returns `Date range can be at most 731 days.` with `extensions = {"code": "limit_exceeded", "limit": "date_range"}`.
+- `dateGte..dateLte` covers at most 366 days. A longer range returns `Date range can be at most 366 days.` with `extensions = {"code": "limit_exceeded", "limit": "date_range"}`.
 - The list is not paginated. For capacity, count a full-day leave as 1 day and a half-day leave as 0.5.

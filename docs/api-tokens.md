@@ -181,7 +181,8 @@ These apply to every request, session or token (`main/graphql/limits.py`, `main/
 | Nested introspection lists (`fields`, `interfaces`, `possibleTypes`, `inputFields`) | 2 | `Maximum introspection depth exceeded` |
 | Tokens per document | 500 | `Syntax Error: Document contains more than 500 tokens. Parsing aborted.` |
 | `dailySummary` date range | 366 days | `Date range can be at most 366 days.` |
-| `timeEntryAggregates` and `userAvailabilities` date range | 731 days | `Date range can be at most 731 days.` (`limit`: `date_range`) |
+| `timeEntryAggregates` date range | 731 days | `Date range can be at most 731 days.` (`limit`: `date_range`) |
+| `userAvailabilities` date range | 366 days | `Date range can be at most 366 days.` (`limit`: `date_range`) |
 | `timeEntryAggregates` dimensions | 4 | `groupBy can have at most 4 dimensions.` (`limit`: `group_by`) |
 | `timeEntryAggregates` page size | 5000 rows (1000 by default) | A larger `limit` returns 5000 rows; the response's `limit` is the page size used |
 
