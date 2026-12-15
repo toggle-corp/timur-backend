@@ -7,11 +7,12 @@ in one transaction. A batch holds changes to one kind of record, and a `ChangeHa
 """
 
 import dataclasses
+import logging
 import typing
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, OperationalError, models, transaction
 from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework import serializers
@@ -23,10 +24,13 @@ from apps.track.models import ChangeBatch, ChangeBatchItem
 from apps.user.models import User
 from utils.common import to_camel_case
 
+logger = logging.getLogger(__name__)
+
 Action = ChangeBatchItem.Action
 Kind = ChangeBatch.Kind
 
 NON_FIELD = "nonFieldErrors"
+CONCURRENT_APPLY_MESSAGE = "The batch could not be applied because of a concurrent change. Plan a new batch."
 
 
 @dataclasses.dataclass
@@ -82,6 +86,14 @@ def _model_errors(index: int, error: DjangoValidationError) -> list[BatchError]:
         BatchError(index, NON_FIELD if field == NON_FIELD_ERRORS else to_camel_case(field), messages)
         for field, messages in error.message_dict.items()
     ]
+
+
+def in_bulk_by_pk(queryset: models.QuerySet, ids: list[int]) -> dict[int, typing.Any]:
+    """
+    Like `in_bulk`, with the rows read in id order. With `select_for_update`, applies that lock some of the same rows
+    lock them in the same order, so they wait for each other instead of deadlocking
+    """
+    return {instance.pk: instance for instance in queryset.filter(pk__in=ids).order_by("pk")}
 
 
 def _parse_target_id(value) -> int | None:
@@ -150,7 +162,7 @@ class ChangeHandler:
         queryset = self.model.objects.all()
         if lock:
             queryset = queryset.select_for_update()
-        return queryset.in_bulk(target_ids)
+        return in_bulk_by_pk(queryset, target_ids)
 
     def lock_for_apply(self, batch: ChangeBatch):
         """
@@ -517,20 +529,26 @@ def apply_batch(
         batch.applied_api_token = provenance.api_token
         batch.applied_api_token_name = provenance.api_token.name if provenance.api_token else ""
         batch.applied_ip = provenance.ip
-        handler.lock_for_apply(batch)
         try:
             # Rolled back on failure, while the failed state below is kept
             with transaction.atomic():
+                handler.lock_for_apply(batch)
                 handler.apply_items(batch, context, user)
         except BatchApplyFailedError as error:
-            batch.state = ChangeBatch.State.FAILED
-            batch.failure = [error_.as_dict() for error_ in error.errors]
-            batch.save(update_fields=("state", "failure", *APPLY_PROVENANCE_FIELDS))
-            return batch, error.errors
-        batch.state = ChangeBatch.State.APPLIED
-        batch.applied_at = timezone.now()
-        batch.save(update_fields=("state", "applied_at", *APPLY_PROVENANCE_FIELDS))
-        return batch, []
+            errors = error.errors
+        except OperationalError:
+            # A deadlock or a lock timeout with a concurrent transaction
+            logger.warning("Change batch %s failed to apply", batch.pk, exc_info=True)
+            errors = [BatchError(None, NON_FIELD, [CONCURRENT_APPLY_MESSAGE])]
+        else:
+            batch.state = ChangeBatch.State.APPLIED
+            batch.applied_at = timezone.now()
+            batch.save(update_fields=("state", "applied_at", *APPLY_PROVENANCE_FIELDS))
+            return batch, []
+        batch.state = ChangeBatch.State.FAILED
+        batch.failure = [error.as_dict() for error in errors]
+        batch.save(update_fields=("state", "failure", *APPLY_PROVENANCE_FIELDS))
+        return batch, errors
 
 
 def discard_batch(batch_id: int, user: User) -> tuple[ChangeBatch | None, list[BatchError]]:

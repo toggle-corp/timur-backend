@@ -1,8 +1,9 @@
 import datetime
 import typing
+from unittest import mock
 
 from django.contrib.auth.models import Permission
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -650,6 +651,44 @@ class TestApplyBatch(BatchTestCase):
         assert TimeEntry.objects.count() == 2
         assert TimeEntry.objects.filter(pk=self.entry_to_delete.pk).exists()
         assert not batch.items.filter(target_id__isnull=False, action=Action.CREATE).exists()
+
+    def test_targets_locked_in_id_order(self):
+        batch = self.plan_ok()
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        entry_ids = ", ".join(str(pk) for pk in sorted((self.entry.pk, self.entry_to_delete.pk)))
+        # Applies that lock some of the same entries lock them in the same order, so they can't deadlock
+        assert any(
+            query["sql"].startswith('SELECT "track_timeentry"."id"')
+            and query["sql"].endswith(
+                f'WHERE "track_timeentry"."id" IN ({entry_ids}) ORDER BY "track_timeentry"."id" ASC FOR UPDATE',
+            )
+            for query in queries.captured_queries
+        ), [query["sql"] for query in queries.captured_queries]
+
+    def test_concurrent_failure_fails_batch(self):
+        batch = self.plan_ok()
+        write = time_entry_handler.write
+
+        def write_then_deadlock(*args):
+            write(*args)
+            raise OperationalError("deadlock detected")
+
+        with mock.patch.object(time_entry_handler, "write", side_effect=write_then_deadlock):
+            response = self.apply(batch.pk)
+        self.assert_failed_and_unchanged(
+            batch,
+            response,
+            [
+                {
+                    "index": None,
+                    "field": "nonFieldErrors",
+                    "messages": ["The batch could not be applied because of a concurrent change. Plan a new batch."],
+                },
+            ],
+        )
+        self.entry.refresh_from_db()
+        assert (self.entry.task, self.entry.duration) == (self.task, 60)
 
     def test_entry_changed_after_planning(self):
         batch = self.plan_ok()
