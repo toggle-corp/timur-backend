@@ -34,8 +34,8 @@ class ContractChangeHandler(ArchivableChangeHandler):
     client_id_used_message = "A contract with this client id already exists."
     parent_field = "project"
     parent_label = "project"
-    # Archiving a contract leaves its tasks as they are, and moving a contract to an archived project is allowed
-    reject_move_to_archived_parent = False
+    # Archiving a contract leaves its tasks as they are
+    reject_move_to_archived_parent = True
 
     @typing.override
     def snapshot(self, instance: Contract) -> dict:

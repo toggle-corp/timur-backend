@@ -7,6 +7,7 @@ from ulid import ULID
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
+from apps.project.models import Project
 from apps.track.change_batches.contract import contract_handler
 from apps.track.change_batches.task import task_handler
 from apps.track.factories import ContractFactory, TaskFactory
@@ -631,6 +632,7 @@ class TestContractBatch(ChangeBatchTestCase):
                 {"archive": self.target(self.archived_contract)},
                 {"unarchive": self.target(self.contract)},
                 self.create_contract_item(project=self.gID(self.archived_project.pk)),
+                {"update": {"id": self.gID(self.contract_2.pk), "project": self.gID(self.archived_project.pk)}},
                 {"unarchive": self.target(archived_contract_in_archived_project)},
             ],
         )
@@ -638,7 +640,8 @@ class TestContractBatch(ChangeBatchTestCase):
             (0, "nonFieldErrors", ["The contract is already archived."]),
             (1, "nonFieldErrors", ["The contract is not archived."]),
             (2, "project", ["The project is archived."]),
-            (3, "nonFieldErrors", ["The contract's project is archived. Unarchive the project first."]),
+            (3, "project", ["The project is archived."]),
+            (4, "nonFieldErrors", ["The contract's project is archived. Unarchive the project first."]),
         ]
         assert not ChangeBatch.objects.exists()
 
@@ -651,18 +654,30 @@ class TestContractBatch(ChangeBatchTestCase):
 
     def test_move_to_other_project(self):
         batch = self.planned(
-            self.plan_contract(
-                [
-                    {"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}},
-                    # Only creating or unarchiving a contract in an archived project is rejected
-                    {"update": {"id": self.gID(self.contract_2.pk), "project": self.gID(self.archived_project.pk)}},
-                ],
-            ),
+            self.plan_contract([{"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}}]),
         )
         assert self.apply(batch.pk)["ok"] is True
         self.contract.refresh_from_db()
-        self.contract_2.refresh_from_db()
-        assert (self.contract.project, self.contract_2.project) == (self.project_2, self.archived_project)
+        assert self.contract.project == self.project_2
+
+    def test_project_archived_after_planning(self):
+        batch = self.planned(
+            self.plan_contract(
+                [
+                    self.create_contract_item(project=self.gID(self.project_2.pk)),
+                    {"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}},
+                ],
+            ),
+        )
+        Project.objects.filter(pk=self.project_2.pk).update(is_archived=True)
+        response = self.apply(batch.pk)
+        assert response["errors"] == [
+            {"index": 0, "field": "project", "messages": ["The project is archived."]},
+            {"index": 1, "field": "project", "messages": ["The project is archived."]},
+        ]
+        assert response["result"]["state"] == "FAILED"
+        self.contract.refresh_from_db()
+        assert self.contract.project == self.project
 
     def test_client_id_rules(self):
         response = self.plan_contract(
