@@ -553,6 +553,11 @@ class TestImpliedScopes(TestCase):
             "my_time_entry:read",
         }
 
+    def test_task_and_contract_write_imply_project_read(self):
+        assert with_implied_scopes(["task:write"]) == {"task:write", "project:read"}
+        assert with_implied_scopes(["contract:write"]) == {"contract:write", "project:read"}
+        assert with_implied_scopes(["change_audit:read"]) == {"change_audit:read"}
+
 
 class TestSessionOnlyFields(ScopeTestCase):
     def test_standup_not_available_to_tokens(self):

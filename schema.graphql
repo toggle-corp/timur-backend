@@ -17,6 +17,8 @@ enum ApiTokenScopeEnum {
   JOURNAL_READ
   JOURNAL_WRITE
   PROJECT_READ
+  TASK_WRITE
+  CONTRACT_WRITE
   USER_READ
   EVENT_READ
   TIME_ENTRY_READ
@@ -270,6 +272,11 @@ enum ChangeBatchStateEnum {
   FAILED
 }
 
+"""The record that an archive or unarchive item changes"""
+input ChangeBatchTargetInput {
+  id: ID!
+}
+
 type ChangeBatchType {
   id: ID!
   actorId: ID!
@@ -384,6 +391,40 @@ type ClientTypeCountList {
   offset: Int!
   count: Int!
   items: [ClientType!]!
+}
+
+input ContractBatchCreateInput {
+  name: String!
+  project: ID!
+  clientId: ID!
+  description: String
+  totalEstimatedHours: Float
+}
+
+"""One change. Set exactly one of create, update, archive or unarchive."""
+input ContractBatchItemInput @oneOf {
+  create: ContractBatchCreateInput
+  update: ContractBatchUpdateInput
+  archive: ChangeBatchTargetInput
+  unarchive: ChangeBatchTargetInput
+}
+
+input ContractBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [ContractBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input ContractBatchUpdateInput {
+  id: ID!
+  name: String
+  project: ID
+  description: String
+  totalEstimatedHours: Float
 }
 
 input ContractFilter {
@@ -841,6 +882,12 @@ type PrivateMutation {
   """
   planTimeEntryBatch(data: TimeEntryBatchPlanInput!): ChangeBatchMutationResponseType!
 
+  """Validate changes to tasks and store them as a planned batch"""
+  planTaskBatch(data: TaskBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """Validate changes to contracts and store them as a planned batch"""
+  planContractBatch(data: ContractBatchPlanInput!): ChangeBatchMutationResponseType!
+
   """
   Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind.
   """
@@ -1048,6 +1095,38 @@ input StrFilterLookup {
   Case-insensitive regular expression match. Filter will be skipped on `null` value
   """
   iRegex: String
+}
+
+input TaskBatchCreateInput {
+  name: String!
+  contract: ID!
+  clientId: ID!
+  estimatedHours: Float
+}
+
+"""One change. Set exactly one of create, update, archive or unarchive."""
+input TaskBatchItemInput @oneOf {
+  create: TaskBatchCreateInput
+  update: TaskBatchUpdateInput
+  archive: ChangeBatchTargetInput
+  unarchive: ChangeBatchTargetInput
+}
+
+input TaskBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [TaskBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input TaskBatchUpdateInput {
+  id: ID!
+  name: String
+  contract: ID
+  estimatedHours: Float
 }
 
 input TaskFilter {

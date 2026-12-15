@@ -13,6 +13,8 @@ from apps.user.models import User
 from utils.ulid import generate_ulid, validate_ulid
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
+MANAGE_TASKS_PERM = "track.manage_tasks"
+MANAGE_CONTRACTS_PERM = "track.manage_contracts"
 
 
 def client_id_field() -> models.CharField:
@@ -47,6 +49,9 @@ class Contract(UserResource):
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
         constraints = [client_id_not_blank_constraint("contract")]
+        permissions = [
+            ("manage_contracts", _("Can plan and apply bulk contract changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):
@@ -67,6 +72,9 @@ class Task(UserResource):
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
         constraints = [client_id_not_blank_constraint("task")]
+        permissions = [
+            ("manage_tasks", _("Can plan and apply bulk task changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):

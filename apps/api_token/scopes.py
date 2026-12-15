@@ -52,6 +52,8 @@ class ApiTokenScope(models.TextChoices):
     JOURNAL_READ = "journal:read", _("Journal: read")
     JOURNAL_WRITE = "journal:write", _("Journal: write")
     PROJECT_READ = "project:read", _("Projects: read")
+    TASK_WRITE = "task:write", _("Tasks: write")
+    CONTRACT_WRITE = "contract:write", _("Contracts: write")
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
     TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
@@ -93,6 +95,14 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.JOURNAL_WRITE: _("Update your journal text, leave and work-from-home entries."),
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
+    ApiTokenScope.TASK_WRITE: _(
+        "Plan, apply and discard bulk changes to tasks. Includes Projects: read. Only works for users with the"
+        " permission to manage tasks.",
+    ),
+    ApiTokenScope.CONTRACT_WRITE: _(
+        "Plan, apply and discard bulk changes to contracts. Includes Projects: read. Only works for users with the"
+        " permission to manage contracts.",
+    ),
     ApiTokenScope.USER_READ: _("Read the profiles of all users."),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
     ApiTokenScope.TIME_ENTRY_READ: _(
@@ -105,7 +115,7 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.CHANGE_AUDIT_READ: _(
         "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
-        " (time entries).",
+        " (time entries, tasks, contracts).",
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
@@ -122,6 +132,11 @@ API_TOKEN_RESOURCES = {
         _("Your journal text, leave and work-from-home entries, and today's leave and work-from-home status of every user."),
     ),
     "project": (_("Projects"), _("All clients, contractors, projects, contracts, tasks and deadlines.")),
+    "task": (_("Tasks"), _("Bulk changes to tasks. Only for users with the permission to manage tasks.")),
+    "contract": (
+        _("Contracts"),
+        _("Bulk changes to contracts. Only for users with the permission to manage contracts."),
+    ),
     "user": (_("Users"), _("Profiles of all users.")),
     "event": (_("Events"), _("Events and holidays.")),
     "time_entry": (
@@ -148,6 +163,9 @@ API_TOKEN_RESOURCES = {
 EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
     # `timeEntries` returns `TimeEntryType`, which is tagged `my_time_entry:read`
     ApiTokenScope.TIME_ENTRY_READ.value: frozenset({ApiTokenScope.MY_TIME_ENTRY_READ.value}),
+    # Planning task and contract batches needs the ids of contracts and projects
+    ApiTokenScope.TASK_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
+    ApiTokenScope.CONTRACT_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
 }
 
 
