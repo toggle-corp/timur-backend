@@ -411,6 +411,7 @@ type ContractType implements UserResourceTypeMixin {
   projectId: ID!
   totalEstimatedHours: Float
   isArchived: Boolean!
+  clientId: ID!
   name: String!
   description: String
   project: ProjectType!
@@ -1075,6 +1076,7 @@ type TaskType implements UserResourceTypeMixin {
   estimatedHours: Float
   isArchived: Boolean!
   contractId: ID!
+  clientId: ID!
   name: String!
   contract: ContractType!
 }

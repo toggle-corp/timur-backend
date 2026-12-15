@@ -10,8 +10,26 @@ from apps.api_token.models import ApiToken
 from apps.common.models import NotArchivedFilterIndex, UserResource
 from apps.project.models import Project
 from apps.user.models import User
+from utils.ulid import generate_ulid, validate_ulid
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
+
+
+def client_id_field() -> models.CharField:
+    """
+    A ULID that clients use to match the records they create. Generated when not set
+    """
+    return models.CharField(
+        max_length=26,
+        unique=True,
+        default=generate_ulid,
+        validators=[validate_ulid],
+        help_text=_("ULID. Clients use it to match the records they create"),
+    )
+
+
+def client_id_not_blank_constraint(model_name: str) -> models.CheckConstraint:
+    return models.CheckConstraint(check=~models.Q(client_id=""), name=f"track_{model_name}_client_id_not_blank")
 
 
 # TODO: Move this to project?
@@ -21,12 +39,14 @@ class Contract(UserResource):
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="contracts")
     total_estimated_hours = models.FloatField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)
+    client_id = client_id_field()
 
     project_id: int
     tasks: models.QuerySet["Task"]
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
+        constraints = [client_id_not_blank_constraint("contract")]
 
     @typing.override
     def __str__(self):
@@ -40,11 +60,13 @@ class Task(UserResource):
     contract = models.ForeignKey(Contract, on_delete=models.PROTECT, related_name="tasks")
     estimated_hours = models.FloatField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)
+    client_id = client_id_field()
 
     contract_id: int
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
+        constraints = [client_id_not_blank_constraint("task")]
 
     @typing.override
     def __str__(self):

@@ -18,6 +18,7 @@ class TestEntryQuery(TestCase):
               private {
                 allActiveContracts {
                   id
+                  clientId
                   isArchived
                   name
                   projectId
@@ -37,6 +38,7 @@ class TestEntryQuery(TestCase):
               private {
                 allActiveTasks {
                   id
+                  clientId
                   isArchived
                   name
                   contractId
@@ -135,6 +137,7 @@ class TestEntryQuery(TestCase):
         assert content["data"]["private"]["allActiveContracts"] == [
             dict(
                 id=self.gID(contract.pk),
+                clientId=contract.client_id,
                 isArchived=contract.is_archived,
                 name=contract.name,
                 projectId=self.gID(contract.project_id),
@@ -168,6 +171,7 @@ class TestEntryQuery(TestCase):
         assert content["data"]["private"]["allActiveTasks"] == [
             dict(
                 id=self.gID(task.pk),
+                clientId=task.client_id,
                 isArchived=task.is_archived,
                 name=task.name,
                 contractId=self.gID(task.contract_id),
