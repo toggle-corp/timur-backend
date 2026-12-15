@@ -7,6 +7,7 @@ import typing
 from django.db import models
 
 from apps.common.models import UserResource
+from apps.track.models import ChangeBatch
 from apps.user.models import User
 
 from .base import NON_FIELD, Action, BatchError, ChangeHandler, ItemInput
@@ -34,9 +35,30 @@ class ArchivableChangeHandler(ChangeHandler):
     def load(self, target_ids: list[int], lock: bool = False) -> dict[int, typing.Any]:
         queryset = self.model.objects.select_related(self.parent_field)
         if lock:
-            # Only the targets are locked, not their parents
+            # `lock_for_apply` locks the parents
             queryset = queryset.select_for_update(of=("self",))
         return queryset.in_bulk(target_ids)
+
+    @typing.override
+    def lock_for_apply(self, batch: ChangeBatch):
+        """
+        Lock the parents the batch's items are in or move to, in id order. A concurrent archive of one of these
+        parents waits for this transaction, and the archive checks of the apply read the parents after the lock
+        """
+        parent_ids = {
+            int(values[self.parent_field])
+            for values_pair in batch.items.values_list("before", "after")
+            for values in values_pair
+            if values is not None
+        }
+        parent_model = self.model._meta.get_field(self.parent_field).related_model
+        assert parent_model is not None
+        list(
+            parent_model._default_manager.select_for_update(no_key=True)
+            .filter(pk__in=parent_ids)
+            .order_by("pk")
+            .values_list("pk", flat=True),
+        )
 
     @typing.override
     def save(self, instance: UserResource, action: int, actor: User):

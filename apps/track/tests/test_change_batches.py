@@ -2,6 +2,8 @@ import typing
 from unittest import mock
 
 from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from ulid import ULID
 
 from apps.api_token.factories import ApiTokenFactory
@@ -430,6 +432,24 @@ class TestTaskBatch(ChangeBatchTestCase):
         assert response["errors"] == [{"index": 0, "field": "contract", "messages": ["The contract is archived."]}]
         assert response["result"]["state"] == "FAILED"
 
+    def test_apply_locks_the_contracts(self):
+        batch = self.planned(
+            self.plan_task(
+                [
+                    self.create_task_item(),
+                    {"update": {"id": self.gID(self.task.pk), "contract": self.gID(self.contract_2.pk)}},
+                ],
+            ),
+        )
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        # A concurrent archive of the contracts waits for the apply, so no task lands in an archived contract
+        contract_ids = ", ".join(str(pk) for pk in sorted((self.contract.pk, self.contract_2.pk)))
+        assert (
+            f'SELECT "track_contract"."id" FROM "track_contract" WHERE "track_contract"."id" IN ({contract_ids})'
+            ' ORDER BY "track_contract"."id" ASC FOR NO KEY UPDATE'
+        ) in [query["sql"] for query in queries.captured_queries]
+
     def test_client_id_rules(self):
         duplicate = new_client_id()
         response = self.plan_task(
@@ -678,6 +698,18 @@ class TestContractBatch(ChangeBatchTestCase):
         assert response["result"]["state"] == "FAILED"
         self.contract.refresh_from_db()
         assert self.contract.project == self.project
+
+    def test_apply_locks_the_projects(self):
+        batch = self.planned(
+            self.plan_contract([{"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}}]),
+        )
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        project_ids = ", ".join(str(pk) for pk in sorted((self.project.pk, self.project_2.pk)))
+        assert (
+            f'SELECT "project_project"."id" FROM "project_project" WHERE "project_project"."id" IN ({project_ids})'
+            ' ORDER BY "project_project"."id" ASC FOR NO KEY UPDATE'
+        ) in [query["sql"] for query in queries.captured_queries]
 
     def test_client_id_rules(self):
         response = self.plan_contract(
