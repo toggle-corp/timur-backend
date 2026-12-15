@@ -472,21 +472,14 @@ def plan_batch(
     return batch, []
 
 
-def _get_own_batch(
-    batch_id: int,
-    user: User,
-    verb: str,
-    past_verb: str,
-) -> tuple[ChangeBatch | None, list[BatchError]]:
+def _get_own_batch(batch_id: int, user: User, past_verb: str) -> tuple[ChangeBatch | None, list[BatchError]]:
     """
-    The batch, locked, when the user planned it and it is still planned. Marks a planned batch past its expiry
-    as expired. Call inside a transaction
+    The batch, locked, when the user planned it and it is still planned. Another user's batch is not found. Marks a
+    planned batch past its expiry as expired. Call inside a transaction
     """
-    batch = ChangeBatch.objects.select_for_update().filter(pk=batch_id).first()
+    batch = ChangeBatch.objects.select_for_update().filter(pk=batch_id, actor_id=user.pk).first()
     if batch is None:
         return None, [BatchError(None, NON_FIELD, ["Batch not found."])]
-    if batch.actor_id != user.pk:
-        return None, [BatchError(None, NON_FIELD, [f"Only the user who planned this batch can {verb} it."])]
     if batch.state == ChangeBatch.State.PLANNED and batch.is_expired():
         batch.state = ChangeBatch.State.EXPIRED
         batch.save(update_fields=("state",))
@@ -515,7 +508,7 @@ def apply_batch(
     """
     user = typing.cast("User", request.user)
     with transaction.atomic():
-        batch, errors = _get_own_batch(batch_id, user, "apply", "applied")
+        batch, errors = _get_own_batch(batch_id, user, "applied")
         if errors or batch is None:
             return batch, errors
         handler = get_handler(batch.kind)
@@ -542,7 +535,7 @@ def apply_batch(
 
 def discard_batch(batch_id: int, user: User) -> tuple[ChangeBatch | None, list[BatchError]]:
     with transaction.atomic():
-        batch, errors = _get_own_batch(batch_id, user, "discard", "discarded")
+        batch, errors = _get_own_batch(batch_id, user, "discarded")
         if errors or batch is None:
             return batch, errors
         batch.state = ChangeBatch.State.DISCARDED

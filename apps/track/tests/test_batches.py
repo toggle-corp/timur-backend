@@ -715,18 +715,13 @@ class TestApplyBatch(BatchTestCase):
 
     def test_only_creator_can_apply(self):
         batch = self.plan_ok()
+        # Another user's batch is not found, as if it didn't exist
         for user in (self.other_manager, self.superuser):
             self.force_login(user)
             response = self.apply(batch.pk)
             assert response == {
                 "ok": False,
-                "errors": [
-                    {
-                        "index": None,
-                        "field": "nonFieldErrors",
-                        "messages": ["Only the user who planned this batch can apply it."],
-                    },
-                ],
+                "errors": [{"index": None, "field": "nonFieldErrors", "messages": ["Batch not found."]}],
                 "result": None,
             }
         batch.refresh_from_db()
@@ -803,7 +798,7 @@ class TestDiscardBatch(BatchTestCase):
         response = self.discard(batch.pk)
         assert response["ok"] is False
         assert response["result"] is None
-        assert response["errors"][0]["messages"] == ["Only the user who planned this batch can discard it."]
+        assert response["errors"][0]["messages"] == ["Batch not found."]
         batch.refresh_from_db()
         assert batch.state == State.PLANNED
 

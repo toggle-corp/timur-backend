@@ -132,20 +132,25 @@ async def _plan(handler: ChangeHandler, data, info: Info) -> ChangeBatchMutation
     return _response(batch, errors)
 
 
+def _get_own_batch_kind(batch_id: int, user: "User") -> int | None:
+    return ChangeBatch.objects.filter(pk=batch_id, actor_id=user.pk).values_list("kind", flat=True).first()
+
+
 async def _get_batch_handler(id: strawberry.ID, info: Info) -> tuple[int | None, ChangeHandler | None]:  # noqa: A002
     """
     The batch id and the handler of its kind, after checking the user's permission and the token's scope for the
-    kind. None for an unknown batch
+    kind. None for an unknown batch and for a batch planned by another user, so the checks of the kind don't reveal
+    other users' batches
     """
     check_token_any_scope(info, *(handler.write_scope for handler in HANDLERS.values()))
     batch_id = _parse_batch_id(id)
     if batch_id is None:
         return None, None
-    kind = await ChangeBatch.objects.filter(pk=batch_id).values_list("kind", flat=True).afirst()
+    user = typing.cast("User", info.context.request.user)
+    kind = await sync_to_async(_get_own_batch_kind)(batch_id, user)
     if kind is None:
         return None, None
     handler = get_handler(kind)
-    user = typing.cast("User", info.context.request.user)
     if not await sync_to_async(handler.has_permission)(user):
         raise PermissionDenied(handler.permission_message)
     check_token_scopes(info, handler.write_scope)
