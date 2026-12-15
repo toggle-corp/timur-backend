@@ -6,7 +6,7 @@ Code: `apps/track/aggregates.py` (`timeEntryAggregates`), `user_availabilities` 
 
 ## Access
 
-- Grant `track.manage_all_time_entries` through a group in Django admin, as for [bulk time entry changes](bulk-time-entries.md). Superusers have it.
+- Grant `track.manage_all_time_entries` through a group in Django admin, as for [bulk time entry changes](bulk-changes.md). Superusers have it.
 - Session requests work when the user has the permission.
 - Token requests also need these scopes (see [api-tokens.md](api-tokens.md)):
 

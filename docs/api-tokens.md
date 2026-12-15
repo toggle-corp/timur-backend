@@ -97,18 +97,29 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `journal:read` | Your journal (text, leave, work from home). With `user:read`, also today's leave and work-from-home status of every user (`leaveToday`, `workFromHomeToday`) |
 | `journal:write` | `updateJournal` |
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
+| `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
+| `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
 | `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType` |
-| `time_entry:write` | `planTimeEntryBatch`, `applyTimeEntryBatch`, `discardTimeEntryBatch`. Includes `time_entry:read` |
-| `time_entry_audit:read` | The record of time entry batches (`timeEntryBatches`, `timeEntryBatchItems`) |
+| `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
+| `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
 
-`time_entry:read`, `time_entry:write`, `time_entry_audit:read` and `leave:read` only work when the token's user has the `track.manage_all_time_entries` permission (superusers have it). Without it, those fields return the error "Only users who can manage all time entries can access this". The scopes can be picked at token creation by any user. See [bulk-time-entries.md](bulk-time-entries.md) and [time-entry-analytics.md](time-entry-analytics.md).
+Some scopes only work when the token's user has a permission (superusers have them all). The scopes can be picked at token creation by any user.
+
+| Scope | Permission | Error without it |
+|---|---|---|
+| `time_entry:read`, `time_entry:write`, `leave:read` | `track.manage_all_time_entries` | "Only users who can manage all time entries can access this" |
+| `task:write` | `track.manage_tasks` | "Only users who can manage tasks can access this" |
+| `contract:write` | `track.manage_contracts` | "Only users who can manage contracts can access this" |
+| `change_audit:read` | Any of the three | "Only users who can manage all time entries, tasks or contracts can access this" |
+
+`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of `time_entry:write`, `task:write` and `contract:write` gets `missing scope: one of contract:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
 
 `leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 
-- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
+- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). `task:write` and `contract:write` include `project:read`. Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.
@@ -129,6 +140,8 @@ Accepted risk: a client that reaches the app directly, without going through the
 Fields that return scalars or enums are covered by their parent's type tag. Values computed from the holiday calendar (`dailySummary.isHoliday`/`targetMinutes`, `DeadlineType.totalDays`/`usedDays`/`remainingDays`) don't require `event:read`. A scalar field that exposes another resource's data needs its own field tag, e.g. `UserType.leaveToday` is tagged `journal:read`, and `TimeEntryAggregateRowType.projectId` is tagged `project:read`.
 
 Arguments can expose another resource's data too: grouping `timeEntryAggregates` by `PROJECT` splits its rows by project even when `projectId` isn't selected. Such resolvers call `check_token_scopes(info, ...)` (`apps/api_token/scopes.py`), which raises the same `missing_scope` error. It covers the `groupBy` dimensions `DEPARTMENT` (`user:read`), `PROJECT`, `CONTRACT` and `CLIENT` (`project:read`), and the `TimeEntryFilter` filters `departments` (`user:read`) and `clients` (`project:read`).
+
+Some fields need a scope that depends on the object they act on. `applyChangeBatch` and `discardChangeBatch` carry the field tag `ScopeTag.NO_SCOPE`. Their resolver calls `check_token_any_scope(info, ...)` with the write scopes of every batch kind before it loads the batch, then `check_token_scopes(info, ...)` with the write scope of the batch's kind.
 
 So `myTimeEntries { task { contract { project { id } } } user { id } }` needs `my_time_entry:read` (the root field and `TimeEntryType`), `project:read` (`TaskType`, `ContractType`, `ProjectType`) and `user:read` (`UserType`).
 
