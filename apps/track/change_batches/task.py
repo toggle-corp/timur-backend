@@ -33,7 +33,6 @@ class TaskChangeHandler(ArchivableChangeHandler):
     client_id_used_message = "A task with this client id already exists."
     parent_field = "contract"
     parent_label = "contract"
-    reject_move_to_archived_parent = True
 
     @typing.override
     def snapshot(self, instance: Task) -> dict:

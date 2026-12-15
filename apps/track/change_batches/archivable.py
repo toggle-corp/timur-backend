@@ -28,8 +28,6 @@ class ArchivableChangeHandler(ChangeHandler):
     parent_field: typing.ClassVar[str]
     """Foreign key to the parent, e.g. `contract` for a task"""
     parent_label: typing.ClassVar[str]
-    reject_move_to_archived_parent: typing.ClassVar[bool]
-    """An update that moves the target to an archived parent is an error"""
 
     @typing.override
     def load(self, target_ids: list[int], lock: bool = False) -> dict[int, typing.Any]:
@@ -75,15 +73,10 @@ class ArchivableChangeHandler(ChangeHandler):
     @typing.override
     def check(self, item: ItemInput, instance, before: dict | None) -> list[BatchError]:
         """
-        A create, and a move to another parent when `reject_move_to_archived_parent` is set, needs a parent that
-        is not archived
+        A create, and a move to another parent, needs a parent that is not archived
         """
-        if before is None:
-            checked = True
-        else:
-            moved = before[self.parent_field] != str(getattr(instance, f"{self.parent_field}_id"))
-            checked = moved and self.reject_move_to_archived_parent
-        if checked and self.parent(instance).is_archived:  # type: ignore[reportAttributeAccessIssue]
+        new_parent = before is None or before[self.parent_field] != str(getattr(instance, f"{self.parent_field}_id"))
+        if new_parent and self.parent(instance).is_archived:  # type: ignore[reportAttributeAccessIssue]
             return [self.parent_archived_error(item.index)]
         return []
 
