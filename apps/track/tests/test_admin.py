@@ -6,7 +6,7 @@ from ulid import ULID
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from apps.track.models import ChangeBatch, ChangeBatchItem, TimeEntry
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 
@@ -132,7 +132,7 @@ class TestTimeEntryAdmin(TestCase):
         assert [version.field_dict["is_billable"] for version in self.versions(billable)] == [False, True]
 
 
-class TestTimeEntryBatchAdmin(TestCase):
+class TestChangeBatchAdmin(TestCase):
     @typing.override
     def setUp(self):
         super().setUp()
@@ -145,48 +145,50 @@ class TestTimeEntryBatchAdmin(TestCase):
             **ur_kwargs,
         )
         task = TaskFactory.create(contract=ContractFactory.create(project=project, **ur_kwargs), **ur_kwargs)
-        self.batch = TimeEntryBatch.objects.create(
+        self.batch = ChangeBatch.objects.create(
+            kind=ChangeBatch.Kind.TIME_ENTRY,
             actor=self.superuser,
-            auth_method=TimeEntryBatch.AuthMethod.SESSION,
+            auth_method=ChangeBatch.AuthMethod.SESSION,
             reason="Reallocation",
         )
-        TimeEntryBatchItem.objects.create(
+        ChangeBatchItem.objects.create(
             batch=self.batch,
             index=0,
-            action=TimeEntryBatchItem.Action.CREATE,
+            action=ChangeBatchItem.Action.CREATE,
             user=user,
             after={"task": str(task.pk)},
         )
 
     def test_superuser_can_view_read_only(self):
         self.client.force_login(self.superuser)
-        changelist_url = reverse("admin:track_timeentrybatch_changelist")
+        changelist_url = reverse("admin:track_changebatch_changelist")
         assert self.client.get(changelist_url).status_code == 200
         user_id = self.batch.items.get().user_id
         for params in [
             {"actor": self.superuser.pk},
             {"items__user": user_id},
-            {"state": TimeEntryBatch.State.PLANNED},
+            {"state": ChangeBatch.State.PLANNED},
+            {"kind": ChangeBatch.Kind.TIME_ENTRY},
         ]:
             response = self.client.get(changelist_url, params)
             assert response.status_code == 200
             assert response.context["cl"].result_count == 1
-        assert self.client.get(reverse("admin:track_timeentrybatch_change", args=[self.batch.pk])).status_code == 200
-        assert self.client.get(reverse("admin:track_timeentrybatch_add")).status_code == 403
+        assert self.client.get(reverse("admin:track_changebatch_change", args=[self.batch.pk])).status_code == 200
+        assert self.client.get(reverse("admin:track_changebatch_add")).status_code == 403
 
     def test_item_count_with_affected_user_filter(self):
         user = self.batch.items.get().user
         other_user = UserFactory.create()
         for index, item_user in [(1, user), (2, other_user)]:
-            TimeEntryBatchItem.objects.create(
+            ChangeBatchItem.objects.create(
                 batch=self.batch,
                 index=index,
-                action=TimeEntryBatchItem.Action.DELETE,
-                time_entry_id=index,
+                action=ChangeBatchItem.Action.DELETE,
+                target_id=index,
                 user=item_user,
             )
         self.client.force_login(self.superuser)
-        changelist_url = reverse("admin:track_timeentrybatch_changelist")
+        changelist_url = reverse("admin:track_changebatch_changelist")
         for params in [{}, {"items__user": user.pk}, {"items__user": other_user.pk}]:
             response = self.client.get(changelist_url, params)
             assert response.status_code == 200
@@ -198,4 +200,4 @@ class TestTimeEntryBatchAdmin(TestCase):
         staff = UserFactory.create(is_staff=True)
         staff.user_permissions.add(*Permission.objects.filter(content_type__app_label="track"))
         self.client.force_login(staff)
-        assert self.client.get(reverse("admin:track_timeentrybatch_changelist")).status_code == 403
+        assert self.client.get(reverse("admin:track_changebatch_changelist")).status_code == 403

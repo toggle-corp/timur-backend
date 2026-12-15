@@ -1,7 +1,7 @@
 import strawberry
 import strawberry_django
 
-from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 
 
 @strawberry_django.ordering.order(Contract)
@@ -24,12 +24,12 @@ class TimeEntryOrder:
     date: strawberry.auto
 
 
-@strawberry_django.ordering.order(TimeEntryBatch)
-class TimeEntryBatchOrder:
+@strawberry_django.ordering.order(ChangeBatch)
+class ChangeBatchOrder:
     id: strawberry.auto
     created_at: strawberry.auto
 
 
-@strawberry_django.ordering.order(TimeEntryBatchItem)
-class TimeEntryBatchItemOrder:
+@strawberry_django.ordering.order(ChangeBatchItem)
+class ChangeBatchItemOrder:
     id: strawberry.auto

@@ -1,8 +1,9 @@
 import datetime
 import typing
+from unittest import mock
 
 from django.contrib.auth.models import Permission
-from django.db import connection
+from django.db import OperationalError, connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -11,16 +12,16 @@ from ulid import ULID
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.track.batches import snapshot
+from apps.track.change_batches.time_entry import time_entry_handler
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from apps.track.models import ChangeBatch, ChangeBatchItem, TimeEntry
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 from utils.network import parse_networks
 
 S = ApiTokenScope
-State = TimeEntryBatch.State
-Action = TimeEntryBatchItem.Action
+State = ChangeBatch.State
+Action = ChangeBatchItem.Action
 
 PLAN = """
     mutation ($data: TimeEntryBatchPlanInput!) {
@@ -34,6 +35,7 @@ PLAN = """
           }
           result {
             id
+            kind
             state
             reason
             clientLabel
@@ -46,7 +48,7 @@ PLAN = """
             items {
               index
               action
-              timeEntryId
+              targetId
               userId
               before
               after
@@ -60,7 +62,7 @@ PLAN = """
 APPLY = """
     mutation ($id: ID!) {
       private {
-        applyTimeEntryBatch(id: $id) {
+        applyChangeBatch(id: $id) {
           ok
           errors {
             index
@@ -80,7 +82,7 @@ APPLY = """
               field
               messages
             }
-            createdEntries {
+            createdTargets {
               clientId
               id
             }
@@ -93,7 +95,7 @@ APPLY = """
 DISCARD = """
     mutation ($id: ID!) {
       private {
-        discardTimeEntryBatch(id: $id) {
+        discardChangeBatch(id: $id) {
           ok
           errors {
             index
@@ -113,10 +115,10 @@ DISCARD = """
     }
 """
 
-TIME_ENTRY_BATCHES = """
-    query ($filters: TimeEntryBatchFilter) {
+CHANGE_BATCHES = """
+    query ($filters: ChangeBatchFilter) {
       private {
-        timeEntryBatches(filters: $filters) {
+        changeBatches(filters: $filters) {
           count
           items {
             id
@@ -129,10 +131,10 @@ TIME_ENTRY_BATCHES = """
     }
 """
 
-TIME_ENTRY_BATCH_ITEMS = """
-    query ($filters: TimeEntryBatchItemFilter, $order: TimeEntryBatchItemOrder, $pagination: OffsetPaginationInput) {
+CHANGE_BATCH_ITEMS = """
+    query ($filters: ChangeBatchItemFilter, $order: ChangeBatchItemOrder, $pagination: OffsetPaginationInput) {
       private {
-        timeEntryBatchItems(filters: $filters, order: $order, pagination: $pagination) {
+        changeBatchItems(filters: $filters, order: $order, pagination: $pagination) {
           count
           limit
           offset
@@ -141,7 +143,7 @@ TIME_ENTRY_BATCH_ITEMS = """
             batchId
             index
             action
-            timeEntryId
+            targetId
             userId
           }
         }
@@ -225,12 +227,12 @@ class BatchTestCase(TestCase):
         return content["data"]["private"]["planTimeEntryBatch"]
 
     def apply(self, batch_id) -> dict:
-        return self.query_check(APPLY, variables={"id": self.gID(batch_id)})["data"]["private"]["applyTimeEntryBatch"]
+        return self.query_check(APPLY, variables={"id": self.gID(batch_id)})["data"]["private"]["applyChangeBatch"]
 
     def discard(self, batch_id) -> dict:
-        return self.query_check(DISCARD, variables={"id": self.gID(batch_id)})["data"]["private"]["discardTimeEntryBatch"]
+        return self.query_check(DISCARD, variables={"id": self.gID(batch_id)})["data"]["private"]["discardChangeBatch"]
 
-    def plan_ok(self, items: list[dict] | None = None, **kwargs) -> TimeEntryBatch:
+    def plan_ok(self, items: list[dict] | None = None, **kwargs) -> ChangeBatch:
         response = self.plan(
             items
             or [
@@ -241,7 +243,7 @@ class BatchTestCase(TestCase):
             **kwargs,
         )
         assert response["ok"] is True, response
-        return TimeEntryBatch.objects.get(pk=response["result"]["id"])
+        return ChangeBatch.objects.get(pk=response["result"]["id"])
 
     def token_request(self, query: str, scopes: list[ApiTokenScope], variables: dict | None = None, user=None) -> dict:
         token = ApiTokenFactory.create(user=user or self.manager, scopes=[scope.value for scope in scopes])
@@ -265,13 +267,13 @@ class TestBatchAccess(BatchTestCase):
             (PLAN, self.plan_data([self.create_item()])),
             (APPLY, {"id": "1"}),
             (DISCARD, {"id": "1"}),
-            (TIME_ENTRY_BATCHES, {}),
-            (TIME_ENTRY_BATCH_ITEMS, {}),
+            (CHANGE_BATCHES, {}),
+            (CHANGE_BATCH_ITEMS, {}),
         ]:
             content = self.query_check(query, variables=variables, assert_errors=True)
             assert content["data"] is None
             assert self.error_messages(content) == {PERMISSION_DENIED}
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_superuser_allowed(self):
         self.force_login(self.superuser)
@@ -285,7 +287,7 @@ class TestBatchAccess(BatchTestCase):
             for query in (APPLY, DISCARD):
                 content = self.token_request(query, scopes, {"id": "1"})
                 assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_my_time_entry_write_token_cannot_read_all_or_plan(self):
         # The token's user can manage all time entries, so only the scope is missing
@@ -295,27 +297,27 @@ class TestBatchAccess(BatchTestCase):
         assert self.error_messages(content) == {"missing scope: time_entry:read"}, content
         content = self.token_request(PLAN, scopes, self.plan_data([self.create_item()]))
         assert self.error_messages(content) == {"missing scope: time_entry:write"}, content
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_token_audit_needs_scope(self):
-        for query in (TIME_ENTRY_BATCHES, TIME_ENTRY_BATCH_ITEMS):
+        for query in (CHANGE_BATCHES, CHANGE_BATCH_ITEMS):
             content = self.token_request(query, [S.TIME_ENTRY_WRITE])
-            assert self.error_messages(content) == {"missing scope: time_entry_audit:read"}, (query, content)
-            content = self.token_request(query, [S.TIME_ENTRY_AUDIT_READ])
+            assert self.error_messages(content) == {"missing scope: change_audit:read"}, (query, content)
+            content = self.token_request(query, [S.CHANGE_AUDIT_READ])
             assert "errors" not in content, (query, content)
 
     def test_token_user_without_permission_denied(self):
         content = self.token_request(
             PLAN,
-            [S.TIME_ENTRY_WRITE, S.TIME_ENTRY_AUDIT_READ],
+            [S.TIME_ENTRY_WRITE, S.CHANGE_AUDIT_READ],
             self.plan_data([self.create_item()]),
             user=self.user,
         )
         assert self.error_messages(content) == {PERMISSION_DENIED}
-        for query in (TIME_ENTRY_BATCHES, TIME_ENTRY_BATCH_ITEMS):
-            content = self.token_request(query, [S.TIME_ENTRY_AUDIT_READ], user=self.user)
+        for query in (CHANGE_BATCHES, CHANGE_BATCH_ITEMS):
+            content = self.token_request(query, [S.CHANGE_AUDIT_READ], user=self.user)
             assert self.error_messages(content) == {PERMISSION_DENIED}, (query, content)
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     @override_settings(TRUSTED_PROXY_NETWORKS=TEST_CLIENT_PROXY)
     def test_token_plan_and_apply_record_provenance(self):
@@ -343,27 +345,27 @@ class TestBatchAccess(BatchTestCase):
             HTTP_AUTHORIZATION=f"Bearer {apply_token.secret}",
             HTTP_X_FORWARDED_FOR="198.51.100.4",
         )
-        applied = content["data"]["private"]["applyTimeEntryBatch"]
+        applied = content["data"]["private"]["applyChangeBatch"]
         assert applied["ok"] is True, content
         assert applied["result"]["appliedAuthMethod"] == "API_TOKEN"
         assert applied["result"]["appliedApiTokenId"] == self.gID(apply_token.pk)
         assert applied["result"]["appliedApiTokenName"] == "Apply script"
         assert applied["result"]["appliedIp"] == "198.51.100.4"
-        batch = TimeEntryBatch.objects.get(pk=result["id"])
+        batch = ChangeBatch.objects.get(pk=result["id"])
         assert (
             batch.applied_auth_method,
             batch.applied_api_token,
             batch.applied_api_token_name,
             batch.applied_ip,
         ) == (
-            TimeEntryBatch.AuthMethod.API_TOKEN,
+            ChangeBatch.AuthMethod.API_TOKEN,
             apply_token,
             "Apply script",
             "198.51.100.4",
         )
         # The plan-time provenance is kept
         assert (batch.auth_method, batch.api_token, batch.api_token_name, batch.ip_address) == (
-            TimeEntryBatch.AuthMethod.API_TOKEN,
+            ChangeBatch.AuthMethod.API_TOKEN,
             token,
             "Reallocation script",
             "203.0.113.9",
@@ -388,7 +390,7 @@ class TestBatchAccess(BatchTestCase):
             HTTP_AUTHORIZATION=f"Bearer {token.secret}",
             HTTP_X_FORWARDED_FOR="198.51.100.7",
         )
-        response = content["data"]["private"]["applyTimeEntryBatch"]
+        response = content["data"]["private"]["applyChangeBatch"]
         assert response["ok"] is False
         assert response["result"]["state"] == "FAILED"
         assert response["result"]["appliedAuthMethod"] == "API_TOKEN"
@@ -403,7 +405,7 @@ class TestBatchAccess(BatchTestCase):
             batch.applied_api_token_name,
             batch.applied_ip,
         ) == (
-            TimeEntryBatch.AuthMethod.API_TOKEN,
+            ChangeBatch.AuthMethod.API_TOKEN,
             token,
             "Failing script",
             "198.51.100.7",
@@ -423,8 +425,8 @@ class TestPlanBatch(BatchTestCase):
     def test_plan_stores_before_and_after(self):
         create_item = self.create_item(description="Pairing", type="DEVELOPMENT", startTime="09:30:00")
         client_id = create_item["create"]["clientId"]
-        entry_before = snapshot(self.entry)
-        delete_before = snapshot(self.entry_to_delete)
+        entry_before = time_entry_handler.snapshot(self.entry)
+        delete_before = time_entry_handler.snapshot(self.entry_to_delete)
         response = self.plan(
             [
                 create_item,
@@ -436,6 +438,7 @@ class TestPlanBatch(BatchTestCase):
         assert response["ok"] is True, response
         assert response["errors"] == []
         result = response["result"]
+        assert result["kind"] == "TIME_ENTRY"
         assert result["state"] == "PLANNED"
         assert result["reason"] == "Move November hours to the new task"
         assert result["clientLabel"] == "claude script: nov-reallocation"
@@ -448,7 +451,7 @@ class TestPlanBatch(BatchTestCase):
             {
                 "index": 0,
                 "action": "CREATE",
-                "timeEntryId": None,
+                "targetId": None,
                 "userId": self.gID(self.user.pk),
                 "before": None,
                 "after": {
@@ -468,7 +471,7 @@ class TestPlanBatch(BatchTestCase):
             {
                 "index": 1,
                 "action": "UPDATE",
-                "timeEntryId": self.gID(self.entry.pk),
+                "targetId": self.gID(self.entry.pk),
                 "userId": self.gID(self.user.pk),
                 "before": entry_before,
                 "after": {**entry_before, "task": str(self.task_2.pk), "duration": 45},
@@ -476,7 +479,7 @@ class TestPlanBatch(BatchTestCase):
             {
                 "index": 2,
                 "action": "DELETE",
-                "timeEntryId": self.gID(self.entry_to_delete.pk),
+                "targetId": self.gID(self.entry_to_delete.pk),
                 "userId": self.gID(self.user_2.pk),
                 "before": delete_before,
                 "after": None,
@@ -485,7 +488,7 @@ class TestPlanBatch(BatchTestCase):
         # Planning writes no entry
         assert TimeEntry.objects.count() == 2
         self.entry.refresh_from_db()
-        assert snapshot(self.entry) == entry_before
+        assert time_entry_handler.snapshot(self.entry) == entry_before
 
     def test_validation_errors_store_nothing(self):
         response = self.query_check(
@@ -508,8 +511,8 @@ class TestPlanBatch(BatchTestCase):
             (3, "id"),
             (4, "id"),
         ]
-        assert not TimeEntryBatch.objects.exists()
-        assert not TimeEntryBatchItem.objects.exists()
+        assert not ChangeBatch.objects.exists()
+        assert not ChangeBatchItem.objects.exists()
 
     def test_owner_rules_apply(self):
         self.entry.duration_adjustment = 10
@@ -539,7 +542,7 @@ class TestPlanBatch(BatchTestCase):
         assert response["errors"] == [
             {"index": None, "field": "items", "messages": ["A batch can have at most 1000 items."]},
         ]
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_client_id_rules(self):
         duplicate = new_client_id()
@@ -560,7 +563,7 @@ class TestPlanBatch(BatchTestCase):
             {"index": 1, "field": "clientId", "messages": ["The user already has a time entry with this client id."]},
             {"index": 3, "field": "clientId", "messages": ["The user already has a time entry with this client id."]},
         ]
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_user_and_client_id_cannot_change(self):
         content = self.query_check(
@@ -571,7 +574,7 @@ class TestPlanBatch(BatchTestCase):
             assert_errors=True,
         )
         assert content["data"] is None
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
     def test_item_needs_exactly_one_action(self):
         content = self.query_check(
@@ -580,7 +583,7 @@ class TestPlanBatch(BatchTestCase):
             assert_errors=True,
         )
         assert content["data"] is None
-        assert not TimeEntryBatch.objects.exists()
+        assert not ChangeBatch.objects.exists()
 
 
 class TestApplyBatch(BatchTestCase):
@@ -608,7 +611,7 @@ class TestApplyBatch(BatchTestCase):
         assert response["result"]["appliedApiTokenName"] is None
 
         created = TimeEntry.objects.get(user=self.user, client_id=create_item["create"]["clientId"])
-        assert response["result"]["createdEntries"] == [
+        assert response["result"]["createdTargets"] == [
             {"clientId": create_item["create"]["clientId"], "id": self.gID(created.pk)},
         ]
         assert (created.task, created.date, created.duration, created.status) == (
@@ -623,16 +626,16 @@ class TestApplyBatch(BatchTestCase):
 
         batch.refresh_from_db()
         assert batch.state == State.APPLIED
-        assert batch.items.get(index=0).time_entry_id == created.pk
+        assert batch.items.get(index=0).target_id == created.pk
         # Deleted entries keep their id in the audit
-        assert batch.items.get(index=2).time_entry_id == self.entry_to_delete.pk
+        assert batch.items.get(index=2).target_id == self.entry_to_delete.pk
 
         # A batch is applied once
         response = self.apply(batch.pk)
         assert response["ok"] is False
         assert response["errors"][0]["messages"] == ["The batch is applied. Only a planned batch can be applied."]
 
-    def assert_failed_and_unchanged(self, batch: TimeEntryBatch, response: dict, expected_errors: list[dict]):
+    def assert_failed_and_unchanged(self, batch: ChangeBatch, response: dict, expected_errors: list[dict]):
         assert response["ok"] is False
         assert response["errors"] == expected_errors
         assert response["result"]["state"] == "FAILED"
@@ -644,7 +647,45 @@ class TestApplyBatch(BatchTestCase):
         # Nothing is written: no created entry, no update, no delete
         assert TimeEntry.objects.count() == 2
         assert TimeEntry.objects.filter(pk=self.entry_to_delete.pk).exists()
-        assert not batch.items.filter(time_entry_id__isnull=False, action=Action.CREATE).exists()
+        assert not batch.items.filter(target_id__isnull=False, action=Action.CREATE).exists()
+
+    def test_targets_locked_in_id_order(self):
+        batch = self.plan_ok()
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        entry_ids = ", ".join(str(pk) for pk in sorted((self.entry.pk, self.entry_to_delete.pk)))
+        # Applies that lock some of the same entries lock them in the same order, so they can't deadlock
+        assert any(
+            query["sql"].startswith('SELECT "track_timeentry"."id"')
+            and query["sql"].endswith(
+                f'WHERE "track_timeentry"."id" IN ({entry_ids}) ORDER BY "track_timeentry"."id" ASC FOR UPDATE',
+            )
+            for query in queries.captured_queries
+        ), [query["sql"] for query in queries.captured_queries]
+
+    def test_concurrent_failure_fails_batch(self):
+        batch = self.plan_ok()
+        write = time_entry_handler.write
+
+        def write_then_deadlock(*args):
+            write(*args)
+            raise OperationalError("deadlock detected")
+
+        with mock.patch.object(time_entry_handler, "write", side_effect=write_then_deadlock):
+            response = self.apply(batch.pk)
+        self.assert_failed_and_unchanged(
+            batch,
+            response,
+            [
+                {
+                    "index": None,
+                    "field": "nonFieldErrors",
+                    "messages": ["The batch could not be applied because of a concurrent change. Plan a new batch."],
+                },
+            ],
+        )
+        self.entry.refresh_from_db()
+        assert (self.entry.task, self.entry.duration) == (self.task, 60)
 
     def test_entry_changed_after_planning(self):
         batch = self.plan_ok()
@@ -710,18 +751,13 @@ class TestApplyBatch(BatchTestCase):
 
     def test_only_creator_can_apply(self):
         batch = self.plan_ok()
+        # Another user's batch is not found, as if it didn't exist
         for user in (self.other_manager, self.superuser):
             self.force_login(user)
             response = self.apply(batch.pk)
             assert response == {
                 "ok": False,
-                "errors": [
-                    {
-                        "index": None,
-                        "field": "nonFieldErrors",
-                        "messages": ["Only the user who planned this batch can apply it."],
-                    },
-                ],
+                "errors": [{"index": None, "field": "nonFieldErrors", "messages": ["Batch not found."]}],
                 "result": None,
             }
         batch.refresh_from_db()
@@ -730,20 +766,20 @@ class TestApplyBatch(BatchTestCase):
 
     def test_unknown_batch(self):
         for batch_id in ("999999", "abc"):
-            response = self.query_check(APPLY, variables={"id": batch_id})["data"]["private"]["applyTimeEntryBatch"]
+            response = self.query_check(APPLY, variables={"id": batch_id})["data"]["private"]["applyChangeBatch"]
             assert response["errors"][0]["messages"] == ["Batch not found."]
 
     def test_expired_batch(self):
         batch = self.plan_ok()
-        TimeEntryBatch.objects.filter(pk=batch.pk).update(
+        ChangeBatch.objects.filter(pk=batch.pk).update(
             created_at=timezone.now() - datetime.timedelta(hours=24, seconds=1),
         )
 
         # Read API shows the batch as expired before anyone applies it
-        content = self.query_check(TIME_ENTRY_BATCHES, variables={"filters": {"states": ["EXPIRED"]}})
-        assert [item["state"] for item in content["data"]["private"]["timeEntryBatches"]["items"]] == ["EXPIRED"]
-        content = self.query_check(TIME_ENTRY_BATCHES, variables={"filters": {"states": ["PLANNED"]}})
-        assert content["data"]["private"]["timeEntryBatches"]["count"] == 0
+        content = self.query_check(CHANGE_BATCHES, variables={"filters": {"states": ["EXPIRED"]}})
+        assert [item["state"] for item in content["data"]["private"]["changeBatches"]["items"]] == ["EXPIRED"]
+        content = self.query_check(CHANGE_BATCHES, variables={"filters": {"states": ["PLANNED"]}})
+        assert content["data"]["private"]["changeBatches"]["count"] == 0
 
         response = self.apply(batch.pk)
         assert response["ok"] is False
@@ -757,7 +793,7 @@ class TestApplyBatch(BatchTestCase):
 
     def test_not_expired_within_24_hours(self):
         batch = self.plan_ok()
-        TimeEntryBatch.objects.filter(pk=batch.pk).update(created_at=timezone.now() - datetime.timedelta(hours=23))
+        ChangeBatch.objects.filter(pk=batch.pk).update(created_at=timezone.now() - datetime.timedelta(hours=23))
         assert self.apply(batch.pk)["ok"] is True
 
 
@@ -798,12 +834,12 @@ class TestDiscardBatch(BatchTestCase):
         response = self.discard(batch.pk)
         assert response["ok"] is False
         assert response["result"] is None
-        assert response["errors"][0]["messages"] == ["Only the user who planned this batch can discard it."]
+        assert response["errors"][0]["messages"] == ["Batch not found."]
         batch.refresh_from_db()
         assert batch.state == State.PLANNED
 
 
-class TestTimeEntryBatchesQuery(BatchTestCase):
+class TestChangeBatchesQuery(BatchTestCase):
     @typing.override
     def setUp(self):
         super().setUp()
@@ -814,8 +850,8 @@ class TestTimeEntryBatchesQuery(BatchTestCase):
         self.discard(self.other_batch.pk)
 
     def batch_ids(self, filters: dict | None = None) -> list[str | None]:
-        content = self.query_check(TIME_ENTRY_BATCHES, variables={"filters": filters or {}})
-        return [item["id"] for item in content["data"]["private"]["timeEntryBatches"]["items"]]
+        content = self.query_check(CHANGE_BATCHES, variables={"filters": filters or {}})
+        return [item["id"] for item in content["data"]["private"]["changeBatches"]["items"]]
 
     def test_superusers_and_managers_see_every_batch(self):
         for user in (self.manager, self.other_manager, self.superuser):
@@ -825,12 +861,12 @@ class TestTimeEntryBatchesQuery(BatchTestCase):
     def test_item_count(self):
         self.force_login(self.manager)
         self.plan_ok()
-        content = self.query_check(TIME_ENTRY_BATCHES, variables={"filters": {}})
-        assert [item["itemCount"] for item in content["data"]["private"]["timeEntryBatches"]["items"]] == [3, 1, 1]
+        content = self.query_check(CHANGE_BATCHES, variables={"filters": {}})
+        assert [item["itemCount"] for item in content["data"]["private"]["changeBatches"]["items"]] == [3, 1, 1]
         # One query counts the items of every batch of the page
         with CaptureQueriesContext(connection) as queries:
-            self.query_check(TIME_ENTRY_BATCHES, variables={"filters": {}})
-        assert sum('"track_timeentrybatchitem"' in query["sql"] for query in queries.captured_queries) == 1
+            self.query_check(CHANGE_BATCHES, variables={"filters": {}})
+        assert sum('"track_changebatchitem"' in query["sql"] for query in queries.captured_queries) == 1
 
     def test_filters(self):
         self.force_login(self.manager)
@@ -842,8 +878,10 @@ class TestTimeEntryBatchesQuery(BatchTestCase):
             manager_batch,
         ]
         assert self.batch_ids({"states": ["DISCARDED"]}) == [other_batch]
+        assert self.batch_ids({"kind": "TIME_ENTRY"}) == [other_batch, manager_batch]
+        assert self.batch_ids({"kind": "TASK"}) == []
         assert self.batch_ids({"states": ["PLANNED", "DISCARDED"]}) == [other_batch, manager_batch]
-        TimeEntryBatch.objects.filter(pk=self.manager_batch.pk).update(
+        ChangeBatch.objects.filter(pk=self.manager_batch.pk).update(
             created_at=timezone.now() - datetime.timedelta(days=3),
         )
         yesterday = (timezone.now() - datetime.timedelta(days=1)).isoformat()
@@ -853,7 +891,7 @@ class TestTimeEntryBatchesQuery(BatchTestCase):
         ]
 
 
-class TestTimeEntryBatchItemsQuery(BatchTestCase):
+class TestChangeBatchItemsQuery(BatchTestCase):
     @typing.override
     def setUp(self):
         super().setUp()
@@ -866,15 +904,15 @@ class TestTimeEntryBatchItemsQuery(BatchTestCase):
 
     def item_list(self, filters: dict | None = None, order: dict | None = None, pagination: dict | None = None) -> dict:
         content = self.query_check(
-            TIME_ENTRY_BATCH_ITEMS,
+            CHANGE_BATCH_ITEMS,
             variables={"filters": filters, "order": order, "pagination": pagination},
         )
-        return content["data"]["private"]["timeEntryBatchItems"]
+        return content["data"]["private"]["changeBatchItems"]
 
     def item_ids(self, filters: dict | None = None) -> list[str | None]:
         return [item["id"] for item in self.item_list(filters)["items"]]
 
-    def gIDs(self, *items: TimeEntryBatchItem) -> list[str | None]:
+    def gIDs(self, *items: ChangeBatchItem) -> list[str | None]:
         return [self.gID(item.pk) for item in items]
 
     def test_superusers_and_managers_see_every_item(self):
@@ -890,7 +928,7 @@ class TestTimeEntryBatchItemsQuery(BatchTestCase):
                 "batchId": self.gID(self.other_batch.pk),
                 "index": 0,
                 "action": "CREATE",
-                "timeEntryId": None,
+                "targetId": None,
                 "userId": self.gID(self.user_2.pk),
             },
         ]
@@ -900,7 +938,7 @@ class TestTimeEntryBatchItemsQuery(BatchTestCase):
         assert self.item_ids({"batch": self.gID(self.batch.pk)}) == self.gIDs(delete, update, create)
         assert self.item_ids({"user": self.gID(self.user_2.pk)}) == self.gIDs(self.other_item, delete)
         assert self.item_ids({"action": "CREATE"}) == self.gIDs(self.other_item, create)
-        assert self.item_ids({"entryId": self.gID(self.entry.pk)}) == self.gIDs(update)
+        assert self.item_ids({"targetId": self.gID(self.entry.pk)}) == self.gIDs(update)
         assert self.item_ids({"batch": self.gID(self.batch.pk), "user": self.gID(self.user_2.pk)}) == self.gIDs(delete)
         assert self.item_ids({"batch": self.gID(self.other_batch.pk), "action": "DELETE"}) == []
 

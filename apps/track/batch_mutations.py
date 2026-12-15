@@ -1,18 +1,25 @@
 import re
+import typing
 
 import strawberry
 from asgiref.sync import sync_to_async
+from django.core.exceptions import PermissionDenied
 
-from apps.api_token.scopes import ApiTokenScope, field_scope
+from apps.api_token.scopes import ApiTokenScope, ScopeTag, check_token_any_scope, check_token_scopes, field_scope
 from main.graphql.context import Info
 from utils.strawberry.mutations import get_serializer_context, process_input_data
 from utils.strawberry.transformers import convert_serializer_to_type
 
-from .batches import BatchError, apply_batch, discard_batch, plan_batch
-from .models import TimeEntryBatch
-from .permissions import time_entry_managers_only
+from .change_batches import HANDLERS, BatchError, ChangeHandler, apply_batch, discard_batch, get_handler, plan_batch
+from .change_batches.time_entry import time_entry_handler
+from .models import ChangeBatch
+from .permissions import change_batch_managers_only, time_entry_managers_only
 from .serializers import TimeEntryBatchCreateSerializer, TimeEntryBatchUpdateSerializer
-from .types import TimeEntryBatchErrorType, TimeEntryBatchMutationResponseType
+from .types import ChangeBatchErrorType, ChangeBatchMutationResponseType
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
+
 
 TimeEntryBatchCreateInput = convert_serializer_to_type(TimeEntryBatchCreateSerializer, name="TimeEntryBatchCreateInput")
 TimeEntryBatchUpdateInput = convert_serializer_to_type(TimeEntryBatchUpdateSerializer, name="TimeEntryBatchUpdateInput")
@@ -34,7 +41,7 @@ class TimeEntryBatchItemInput:
 class TimeEntryBatchPlanInput:
     reason: str
     items: list[TimeEntryBatchItemInput] = strawberry.field(
-        description=f"At most {TimeEntryBatch.MAX_ITEMS} items",
+        description=f"At most {ChangeBatch.MAX_ITEMS} items",
     )
     client_label: str | None = strawberry.field(
         default=strawberry.UNSET,
@@ -42,10 +49,10 @@ class TimeEntryBatchPlanInput:
     )
 
 
-def _response(batch: TimeEntryBatch | None, errors: list[BatchError]) -> TimeEntryBatchMutationResponseType:
-    return TimeEntryBatchMutationResponseType(
+def _response(batch: ChangeBatch | None, errors: list[BatchError]) -> ChangeBatchMutationResponseType:
+    return ChangeBatchMutationResponseType(
         ok=not errors,
-        errors=[TimeEntryBatchErrorType(**error.as_dict()) for error in errors],
+        errors=[ChangeBatchErrorType(**error.as_dict()) for error in errors],
         result=batch,  # type: ignore[reportArgumentType]
     )
 
@@ -60,6 +67,45 @@ def _parse_batch_id(value: strawberry.ID) -> int | None:
 BATCH_NOT_FOUND = [BatchError(None, "nonFieldErrors", ["Batch not found."])]
 
 
+async def _plan(handler: ChangeHandler, data, info: Info) -> ChangeBatchMutationResponseType:
+    input_data = process_input_data(data)
+    assert isinstance(input_data, dict)
+    batch, errors = await sync_to_async(plan_batch)(
+        handler,
+        info.context.request,
+        get_serializer_context(info, None),
+        reason=input_data["reason"],
+        client_label=input_data.get("client_label"),
+        items=input_data["items"],
+    )
+    return _response(batch, errors)
+
+
+def _get_own_batch_kind(batch_id: int, user: "User") -> int | None:
+    return ChangeBatch.objects.filter(pk=batch_id, actor_id=user.pk).values_list("kind", flat=True).first()
+
+
+async def _get_batch_handler(id: strawberry.ID, info: Info) -> tuple[int | None, ChangeHandler | None]:  # noqa: A002
+    """
+    The batch id and the handler of its kind, after checking the user's permission and the token's scope for the
+    kind. None for an unknown batch and for a batch planned by another user, so the checks of the kind don't reveal
+    other users' batches
+    """
+    check_token_any_scope(info, *(handler.write_scope for handler in HANDLERS.values()))
+    batch_id = _parse_batch_id(id)
+    if batch_id is None:
+        return None, None
+    user = typing.cast("User", info.context.request.user)
+    kind = await sync_to_async(_get_own_batch_kind)(batch_id, user)
+    if kind is None:
+        return None, None
+    handler = get_handler(kind)
+    if not await sync_to_async(handler.has_permission)(user):
+        raise PermissionDenied(handler.permission_message)
+    check_token_scopes(info, handler.write_scope)
+    return batch_id, handler
+
+
 @strawberry.type
 class PrivateMutation:
     @strawberry.mutation(
@@ -67,29 +113,23 @@ class PrivateMutation:
         extensions=[time_entry_managers_only()],
         metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
     )
-    async def plan_time_entry_batch(self, data: TimeEntryBatchPlanInput, info: Info) -> TimeEntryBatchMutationResponseType:
-        input_data = process_input_data(data)
-        assert isinstance(input_data, dict)
-        batch, errors = await sync_to_async(plan_batch)(
-            info.context.request,
-            get_serializer_context(info, None),
-            reason=input_data["reason"],
-            client_label=input_data.get("client_label"),
-            items=input_data["items"],
-        )
-        return _response(batch, errors)
+    async def plan_time_entry_batch(self, data: TimeEntryBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
+        return await _plan(time_entry_handler, data, info)
 
     @strawberry.mutation(
-        description="Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it",
-        extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
+        description=(
+            "Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it."
+            " Needs the permission and, for tokens, the write scope of the batch's kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ScopeTag.NO_SCOPE),
     )
-    async def apply_time_entry_batch(
+    async def apply_change_batch(
         self,
         id: strawberry.ID,  # noqa: A002
         info: Info,
-    ) -> TimeEntryBatchMutationResponseType:
-        batch_id = _parse_batch_id(id)
+    ) -> ChangeBatchMutationResponseType:
+        batch_id, _handler = await _get_batch_handler(id, info)
         if batch_id is None:
             return _response(None, BATCH_NOT_FOUND)
         batch, errors = await sync_to_async(apply_batch)(
@@ -100,16 +140,19 @@ class PrivateMutation:
         return _response(batch, errors)
 
     @strawberry.mutation(
-        description="Discard a planned batch. Only the user who planned it can discard it",
-        extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_WRITE),
+        description=(
+            "Discard a planned batch. Only the user who planned it can discard it."
+            " Needs the permission and, for tokens, the write scope of the batch's kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ScopeTag.NO_SCOPE),
     )
-    async def discard_time_entry_batch(
+    async def discard_change_batch(
         self,
         id: strawberry.ID,  # noqa: A002
         info: Info,
-    ) -> TimeEntryBatchMutationResponseType:
-        batch_id = _parse_batch_id(id)
+    ) -> ChangeBatchMutationResponseType:
+        batch_id, _handler = await _get_batch_handler(id, info)
         if batch_id is None:
             return _response(None, BATCH_NOT_FOUND)
         batch, errors = await sync_to_async(discard_batch)(batch_id, info.context.request.user)  # type: ignore[reportArgumentType]

@@ -21,7 +21,7 @@ enum ApiTokenScopeEnum {
   EVENT_READ
   TIME_ENTRY_READ
   TIME_ENTRY_WRITE
-  TIME_ENTRY_AUDIT_READ
+  CHANGE_AUDIT_READ
   LEAVE_READ
 }
 
@@ -55,10 +55,11 @@ type AppEnumCollection {
   UserDepartment: [AppEnumCollectionUserDepartment!]!
   TimeEntryType: [AppEnumCollectionTimeEntryType!]!
   TimeEntryStatus: [AppEnumCollectionTimeEntryStatus!]!
-  TimeEntryBatchState: [AppEnumCollectionTimeEntryBatchState!]!
-  TimeEntryBatchAuthMethod: [AppEnumCollectionTimeEntryBatchAuthMethod!]!
-  TimeEntryBatchAppliedAuthMethod: [AppEnumCollectionTimeEntryBatchAppliedAuthMethod!]!
-  TimeEntryBatchItemAction: [AppEnumCollectionTimeEntryBatchItemAction!]!
+  ChangeBatchKind: [AppEnumCollectionChangeBatchKind!]!
+  ChangeBatchState: [AppEnumCollectionChangeBatchState!]!
+  ChangeBatchAuthMethod: [AppEnumCollectionChangeBatchAuthMethod!]!
+  ChangeBatchAppliedAuthMethod: [AppEnumCollectionChangeBatchAppliedAuthMethod!]!
+  ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
@@ -86,6 +87,31 @@ type AppEnumCollectionApiTokenStatus {
   label: String!
 }
 
+type AppEnumCollectionChangeBatchAppliedAuthMethod {
+  key: ChangeBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchAuthMethod {
+  key: ChangeBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchItemAction {
+  key: ChangeBatchItemActionEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchKind {
+  key: ChangeBatchKindEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchState {
+  key: ChangeBatchStateEnum!
+  label: String!
+}
+
 type AppEnumCollectionEventType {
   key: EventTypeEnum!
   label: String!
@@ -98,26 +124,6 @@ type AppEnumCollectionJournalLeaveType {
 
 type AppEnumCollectionJournalWfhType {
   key: JournalWorkFromHomeTypeEnum!
-  label: String!
-}
-
-type AppEnumCollectionTimeEntryBatchAppliedAuthMethod {
-  key: TimeEntryBatchAuthMethodEnum!
-  label: String!
-}
-
-type AppEnumCollectionTimeEntryBatchAuthMethod {
-  key: TimeEntryBatchAuthMethodEnum!
-  label: String!
-}
-
-type AppEnumCollectionTimeEntryBatchItemAction {
-  key: TimeEntryBatchItemActionEnum!
-  label: String!
-}
-
-type AppEnumCollectionTimeEntryBatchState {
-  key: TimeEntryBatchStateEnum!
   label: String!
 }
 
@@ -147,6 +153,203 @@ input BoolBaseFilterLookup {
   Exact match of items in a given list. Filter will be skipped on `null` value
   """
   inList: [Boolean!]
+}
+
+enum ChangeBatchAuthMethodEnum {
+  SESSION
+  API_TOKEN
+}
+
+type ChangeBatchCreatedTargetType {
+  clientId: String!
+  id: ID!
+}
+
+type ChangeBatchErrorType {
+  """Position of the item in the batch. Empty for batch errors."""
+  index: Int
+  field: String!
+  messages: [String!]!
+}
+
+input ChangeBatchFilter {
+  id: IDBaseFilterLookup
+  createdAt: DatetimeDatetimeFilterLookup
+  AND: ChangeBatchFilter
+  OR: ChangeBatchFilter
+  NOT: ChangeBatchFilter
+  DISTINCT: Boolean
+  kind: ChangeBatchKindEnum
+  actors: [ID!]
+
+  """Owners of the changed time entries"""
+  affectedUsers: [ID!]
+  states: [ChangeBatchStateEnum!]
+}
+
+enum ChangeBatchItemActionEnum {
+  CREATE
+  UPDATE
+  DELETE
+  ARCHIVE
+  UNARCHIVE
+}
+
+input ChangeBatchItemFilter {
+  AND: ChangeBatchItemFilter
+  OR: ChangeBatchItemFilter
+  NOT: ChangeBatchItemFilter
+  DISTINCT: Boolean
+  batch: ID
+
+  """Kind of the item's batch"""
+  kind: ChangeBatchKindEnum
+
+  """Owner of the time entry"""
+  user: ID
+  action: ChangeBatchItemActionEnum
+
+  """Id of the changed record. Combine with kind."""
+  targetId: ID
+}
+
+input ChangeBatchItemOrder {
+  id: Ordering
+}
+
+type ChangeBatchItemType {
+  id: ID!
+  batchId: ID!
+  index: Int!
+
+  """
+  Id of the changed record. Empty for a create until the batch is applied.
+  """
+  targetId: ID
+
+  """Owner of the time entry. Empty for other kinds."""
+  userId: ID
+  before: GenericScalar
+  after: GenericScalar
+  action: ChangeBatchItemActionEnum!
+  actionDisplay: String!
+
+  """Owner of the time entry. Empty for other kinds."""
+  user: UserType
+}
+
+type ChangeBatchItemTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [ChangeBatchItemType!]!
+}
+
+enum ChangeBatchKindEnum {
+  TIME_ENTRY
+  TASK
+  CONTRACT
+}
+
+type ChangeBatchMutationResponseType {
+  ok: Boolean!
+  errors: [ChangeBatchErrorType!]!
+  result: ChangeBatchWithItemsType
+}
+
+input ChangeBatchOrder {
+  id: Ordering
+  createdAt: Ordering
+}
+
+enum ChangeBatchStateEnum {
+  PLANNED
+  APPLIED
+  DISCARDED
+  EXPIRED
+  FAILED
+}
+
+type ChangeBatchType {
+  id: ID!
+  actorId: ID!
+  apiTokenId: ID
+  ipAddress: String
+  appliedApiTokenId: ID
+  appliedIp: String
+  createdAt: DateTime!
+  appliedAt: DateTime
+  kind: ChangeBatchKindEnum!
+  kindDisplay: String!
+  authMethod: ChangeBatchAuthMethodEnum!
+  authMethodDisplay: String!
+  appliedAuthMethod: ChangeBatchAuthMethodEnum
+  appliedAuthMethodDisplay: String
+  apiTokenName: String
+  appliedApiTokenName: String
+  reason: String!
+  clientLabel: String
+
+  """A planned batch past its expiry is shown as EXPIRED"""
+  state: ChangeBatchStateEnum!
+  expiresAt: DateTime!
+
+  """Errors that failed the apply"""
+  failure: [ChangeBatchErrorType!]
+
+  """User who planned the batch"""
+  actor: UserType!
+
+  """Number of items in the batch"""
+  itemCount: Int!
+}
+
+type ChangeBatchTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [ChangeBatchType!]!
+}
+
+"""A batch with all its items, returned by the batch mutations"""
+type ChangeBatchWithItemsType {
+  id: ID!
+  actorId: ID!
+  apiTokenId: ID
+  ipAddress: String
+  appliedApiTokenId: ID
+  appliedIp: String
+  createdAt: DateTime!
+  appliedAt: DateTime
+  kind: ChangeBatchKindEnum!
+  kindDisplay: String!
+  authMethod: ChangeBatchAuthMethodEnum!
+  authMethodDisplay: String!
+  appliedAuthMethod: ChangeBatchAuthMethodEnum
+  appliedAuthMethodDisplay: String
+  apiTokenName: String
+  appliedApiTokenName: String
+  reason: String!
+  clientLabel: String
+
+  """A planned batch past its expiry is shown as EXPIRED"""
+  state: ChangeBatchStateEnum!
+  expiresAt: DateTime!
+
+  """Errors that failed the apply"""
+  failure: [ChangeBatchErrorType!]
+
+  """User who planned the batch"""
+  actor: UserType!
+
+  """Number of items in the batch"""
+  itemCount: Int!
+
+  """All items of the batch (at most 1000)"""
+  items: [ChangeBatchItemType!]!
+
+  """Ids of the records created by an applied batch, by client id"""
+  createdTargets: [ChangeBatchCreatedTargetType!]!
 }
 
 input ClientFilter {
@@ -635,15 +838,17 @@ type PrivateMutation {
   """
   Validate changes to the time entries of any user and store them as a planned batch
   """
-  planTimeEntryBatch(data: TimeEntryBatchPlanInput!): TimeEntryBatchMutationResponseType!
+  planTimeEntryBatch(data: TimeEntryBatchPlanInput!): ChangeBatchMutationResponseType!
 
   """
-  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it
+  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind.
   """
-  applyTimeEntryBatch(id: ID!): TimeEntryBatchMutationResponseType!
+  applyChangeBatch(id: ID!): ChangeBatchMutationResponseType!
 
-  """Discard a planned batch. Only the user who planned it can discard it"""
-  discardTimeEntryBatch(id: ID!): TimeEntryBatchMutationResponseType!
+  """
+  Discard a planned batch. Only the user who planned it can discard it. Needs the permission and, for tokens, the write scope of the batch's kind.
+  """
+  discardChangeBatch(id: ID!): ChangeBatchMutationResponseType!
   updateJournal(date: Date!, data: JournalUpdateInput!): JournalTypeMutationResponseType!
   createApiToken(data: ApiTokenCreateInput!): CreatedApiTokenTypeMutationResponseType!
   revokeApiToken(id: ID!): ApiTokenTypeMutationResponseType!
@@ -670,14 +875,14 @@ type PrivateQuery {
   timeEntries(filters: TimeEntryFilter, order: TimeEntryOrder, pagination: OffsetPaginationInput): TimeEntryTypeCountList!
 
   """
-  Bulk time entry batches of all users. Superusers and users who can manage all time entries only.
+  Change batches of all users, of the kinds the user can manage. Superusers see every kind. Only users who can manage at least one kind.
   """
-  timeEntryBatches(filters: TimeEntryBatchFilter, order: TimeEntryBatchOrder, pagination: OffsetPaginationInput): TimeEntryBatchTypeCountList!
+  changeBatches(filters: ChangeBatchFilter, order: ChangeBatchOrder, pagination: OffsetPaginationInput): ChangeBatchTypeCountList!
 
   """
-  Items of the bulk time entry batches of all users. Superusers and users who can manage all time entries only.
+  Items of the change batches of all users, of the kinds the user can manage. Superusers see every kind. Only users who can manage at least one kind.
   """
-  timeEntryBatchItems(filters: TimeEntryBatchItemFilter, order: TimeEntryBatchItemOrder, pagination: OffsetPaginationInput): TimeEntryBatchItemTypeCountList!
+  changeBatchItems(filters: ChangeBatchItemFilter, order: ChangeBatchItemOrder, pagination: OffsetPaginationInput): ChangeBatchItemTypeCountList!
 
   """
   Sums of the time entries of all users, grouped by up to 4 dimensions. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 731 days. Returns at most 5000 rows per page (1000 without pagination).
@@ -1013,11 +1218,6 @@ type TimeEntryAggregateRowType {
   client: ClientType
 }
 
-enum TimeEntryBatchAuthMethodEnum {
-  SESSION
-  API_TOKEN
-}
-
 input TimeEntryBatchCreateInput {
   user: ID!
   task: ID!
@@ -1030,53 +1230,8 @@ input TimeEntryBatchCreateInput {
   startTime: Time
 }
 
-type TimeEntryBatchCreatedEntryType {
-  clientId: String!
-  id: ID!
-}
-
 input TimeEntryBatchDeleteInput {
   id: ID!
-}
-
-type TimeEntryBatchErrorType {
-  """Position of the item in the batch. Empty for batch errors."""
-  index: Int
-  field: String!
-  messages: [String!]!
-}
-
-input TimeEntryBatchFilter {
-  id: IDBaseFilterLookup
-  createdAt: DatetimeDatetimeFilterLookup
-  AND: TimeEntryBatchFilter
-  OR: TimeEntryBatchFilter
-  NOT: TimeEntryBatchFilter
-  DISTINCT: Boolean
-  actors: [ID!]
-  affectedUsers: [ID!]
-  states: [TimeEntryBatchStateEnum!]
-}
-
-enum TimeEntryBatchItemActionEnum {
-  CREATE
-  UPDATE
-  DELETE
-}
-
-input TimeEntryBatchItemFilter {
-  AND: TimeEntryBatchItemFilter
-  OR: TimeEntryBatchItemFilter
-  NOT: TimeEntryBatchItemFilter
-  DISTINCT: Boolean
-  batch: ID
-
-  """Owner of the time entry"""
-  user: ID
-  action: TimeEntryBatchItemActionEnum
-
-  """Id of the changed time entry"""
-  entryId: ID
 }
 
 """One change. Set exactly one of create, update or delete."""
@@ -1084,43 +1239,6 @@ input TimeEntryBatchItemInput @oneOf {
   create: TimeEntryBatchCreateInput
   update: TimeEntryBatchUpdateInput
   delete: TimeEntryBatchDeleteInput
-}
-
-input TimeEntryBatchItemOrder {
-  id: Ordering
-}
-
-type TimeEntryBatchItemType {
-  id: ID!
-  batchId: ID!
-  index: Int!
-  timeEntryId: ID
-  userId: ID!
-  before: GenericScalar
-  after: GenericScalar
-  action: TimeEntryBatchItemActionEnum!
-  actionDisplay: String!
-
-  """Owner of the time entry"""
-  user: UserType!
-}
-
-type TimeEntryBatchItemTypeCountList {
-  limit: Int!
-  offset: Int!
-  count: Int!
-  items: [TimeEntryBatchItemType!]!
-}
-
-type TimeEntryBatchMutationResponseType {
-  ok: Boolean!
-  errors: [TimeEntryBatchErrorType!]!
-  result: TimeEntryBatchWithItemsType
-}
-
-input TimeEntryBatchOrder {
-  id: Ordering
-  createdAt: Ordering
 }
 
 input TimeEntryBatchPlanInput {
@@ -1133,53 +1251,6 @@ input TimeEntryBatchPlanInput {
   clientLabel: String
 }
 
-enum TimeEntryBatchStateEnum {
-  PLANNED
-  APPLIED
-  DISCARDED
-  EXPIRED
-  FAILED
-}
-
-type TimeEntryBatchType {
-  id: ID!
-  actorId: ID!
-  apiTokenId: ID
-  ipAddress: String
-  appliedApiTokenId: ID
-  appliedIp: String
-  createdAt: DateTime!
-  appliedAt: DateTime
-  authMethod: TimeEntryBatchAuthMethodEnum!
-  authMethodDisplay: String!
-  appliedAuthMethod: TimeEntryBatchAuthMethodEnum
-  appliedAuthMethodDisplay: String
-  apiTokenName: String
-  appliedApiTokenName: String
-  reason: String!
-  clientLabel: String
-
-  """A planned batch past its expiry is shown as EXPIRED"""
-  state: TimeEntryBatchStateEnum!
-  expiresAt: DateTime!
-
-  """Errors that failed the apply"""
-  failure: [TimeEntryBatchErrorType!]
-
-  """User who planned the batch"""
-  actor: UserType!
-
-  """Number of items in the batch"""
-  itemCount: Int!
-}
-
-type TimeEntryBatchTypeCountList {
-  limit: Int!
-  offset: Int!
-  count: Int!
-  items: [TimeEntryBatchType!]!
-}
-
 input TimeEntryBatchUpdateInput {
   id: ID!
   task: ID
@@ -1189,45 +1260,6 @@ input TimeEntryBatchUpdateInput {
   status: TimeEntryStatusEnum
   duration: TimeDuration
   startTime: Time
-}
-
-"""A batch with all its items, returned by the batch mutations"""
-type TimeEntryBatchWithItemsType {
-  id: ID!
-  actorId: ID!
-  apiTokenId: ID
-  ipAddress: String
-  appliedApiTokenId: ID
-  appliedIp: String
-  createdAt: DateTime!
-  appliedAt: DateTime
-  authMethod: TimeEntryBatchAuthMethodEnum!
-  authMethodDisplay: String!
-  appliedAuthMethod: TimeEntryBatchAuthMethodEnum
-  appliedAuthMethodDisplay: String
-  apiTokenName: String
-  appliedApiTokenName: String
-  reason: String!
-  clientLabel: String
-
-  """A planned batch past its expiry is shown as EXPIRED"""
-  state: TimeEntryBatchStateEnum!
-  expiresAt: DateTime!
-
-  """Errors that failed the apply"""
-  failure: [TimeEntryBatchErrorType!]
-
-  """User who planned the batch"""
-  actor: UserType!
-
-  """Number of items in the batch"""
-  itemCount: Int!
-
-  """All items of the batch (at most 1000)"""
-  items: [TimeEntryBatchItemType!]!
-
-  """Ids of the entries created by an applied batch, by client id"""
-  createdEntries: [TimeEntryBatchCreatedEntryType!]!
 }
 
 input TimeEntryBulkCreateInput {

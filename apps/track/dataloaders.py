@@ -8,10 +8,10 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import Contract, Task, TimeEntryBatchItem
+from .models import ChangeBatchItem, Contract, Task
 
 if typing.TYPE_CHECKING:
-    from .types import ContractType, TaskType, TimeEntryBatchItemType
+    from .types import ChangeBatchItemType, ContractType, TaskType
 
 
 def load_task(keys: list[int]) -> list["TaskType"]:
@@ -38,16 +38,16 @@ def load_total_tasks_estimated_hours_by_contract(keys: list[int]) -> list[float]
     return [_map.get(key, 0) for key in keys]
 
 
-def load_time_entry_batch_items(keys: list[int]) -> list[list["TimeEntryBatchItemType"]]:
-    items_by_batch: dict[int, list[TimeEntryBatchItem]] = defaultdict(list)
-    for item in TimeEntryBatchItem.objects.filter(batch__in=keys).order_by("batch", "index"):
+def load_change_batch_items(keys: list[int]) -> list[list["ChangeBatchItemType"]]:
+    items_by_batch: dict[int, list[ChangeBatchItem]] = defaultdict(list)
+    for item in ChangeBatchItem.objects.filter(batch__in=keys).order_by("batch", "index"):
         items_by_batch[item.batch_id].append(item)
     return [items_by_batch[key] for key in keys]  # type: ignore[reportReturnType]
 
 
-def load_time_entry_batch_item_count(keys: list[int]) -> list[int]:
+def load_change_batch_item_count(keys: list[int]) -> list[int]:
     counts = dict(
-        TimeEntryBatchItem.objects.filter(batch__in=keys)
+        ChangeBatchItem.objects.filter(batch__in=keys)
         .order_by()
         .values("batch")
         .annotate(count=models.Count("id"))
@@ -70,9 +70,9 @@ class TrackDataLoader:
         return DataLoader(load_fn=sync_to_async(load_total_tasks_estimated_hours_by_contract))
 
     @cached_property
-    def load_time_entry_batch_items(self):
-        return DataLoader(load_fn=sync_to_async(load_time_entry_batch_items))
+    def load_change_batch_items(self):
+        return DataLoader(load_fn=sync_to_async(load_change_batch_items))
 
     @cached_property
-    def load_time_entry_batch_item_count(self):
-        return DataLoader(load_fn=sync_to_async(load_time_entry_batch_item_count))
+    def load_change_batch_item_count(self):
+        return DataLoader(load_fn=sync_to_async(load_change_batch_item_count))

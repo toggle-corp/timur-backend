@@ -80,7 +80,7 @@ class TestMyApiTokens(TestCase):
             "EVENT_READ",
             "TIME_ENTRY_READ",
             "TIME_ENTRY_WRITE",
-            "TIME_ENTRY_AUDIT_READ",
+            "CHANGE_AUDIT_READ",
             "LEAVE_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
@@ -95,7 +95,7 @@ class TestMyApiTokens(TestCase):
             "EVENT_READ": ("event", "read", "Events"),
             "TIME_ENTRY_READ": ("time_entry", "read", "All users' time entries"),
             "TIME_ENTRY_WRITE": ("time_entry", "write", "All users' time entries"),
-            "TIME_ENTRY_AUDIT_READ": ("time_entry_audit", "read", "Time entry audit"),
+            "CHANGE_AUDIT_READ": ("change_audit", "read", "Change audit"),
             "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
         }
 

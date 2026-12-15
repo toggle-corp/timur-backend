@@ -25,7 +25,7 @@ if typing.TYPE_CHECKING:
     from strawberry.types import Info
 
 
-def process_pagination(pagination: OffsetPaginationInput, max_limit: int | None = None):
+def process_pagination(pagination: OffsetPaginationInput | None, max_limit: int | None = None) -> OffsetPaginationInput:
     """
     Mutate pagination object to make sure limit is at most `max_limit` (default: STRAWBERRY_MAX_PAGINATION_LIMIT)
     """
@@ -184,6 +184,41 @@ class StrawberryDjangoCountList(StrawberryDjangoField):
             limit=pagination.limit,
             offset=pagination.offset,
         )
+
+
+def get_count_list(
+    base_type: type,
+    queryset: models.QuerySet,
+    info: Info,
+    *,
+    filters=None,
+    order=None,
+    pagination: OffsetPaginationInput | None = None,
+    max_limit: int | None = None,
+) -> CountList:
+    """
+    A page of `queryset` with filters and order applied, as returned by `pagination_field`. For resolvers that
+    build the queryset themselves
+    """
+    queryset = apply_filters(filters, queryset, info, None)
+    queryset = apply_orders(order, queryset, info=info)
+    if not queryset.query.order_by:
+        queryset = queryset.order_by("-pk")
+    count_queryset = queryset._chain()  # type: ignore[reportGeneralTypeIssues]
+
+    @sync_to_async
+    def get_count():
+        return count_queryset.values("pk").count()
+
+    pagination = process_pagination(pagination, max_limit=max_limit)
+    return CountList[
+        base_type
+    ](  # type: ignore[reportGeneralTypeIssues]
+        get_count=get_count,
+        queryset=queryset[pagination.offset : pagination.offset + pagination.limit],
+        limit=pagination.limit,
+        offset=pagination.offset,
+    )
 
 
 def pagination_field(
