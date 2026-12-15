@@ -15,9 +15,10 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.CreateModel(
-            name='TimeEntryBatch',
+            name='ChangeBatch',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('kind', models.PositiveSmallIntegerField(choices=[(1, 'Time entry'), (2, 'Task'), (3, 'Contract')])),
                 ('auth_method', models.PositiveSmallIntegerField(choices=[(1, 'Session'), (2, 'API token')])),
                 ('api_token_name', models.CharField(blank=True, help_text='Name of the token when the batch was planned', max_length=100)),
                 ('ip_address', models.GenericIPAddressField(blank=True, null=True)),
@@ -35,30 +36,31 @@ class Migration(migrations.Migration):
                 ('applied_api_token', models.ForeignKey(blank=True, help_text='Token used to apply the batch', null=True, on_delete=django.db.models.deletion.SET_NULL, related_name='+', to='api_token.apitoken')),
             ],
             options={
-                'verbose_name': 'time entry batch',
-                'verbose_name_plural': 'time entry batches',
+                'verbose_name': 'change batch',
+                'verbose_name_plural': 'change batches',
                 'ordering': ['-id'],
+                'indexes': [models.Index(fields=['kind', '-id'], name='track_chang_kind_26e854_idx')],
             },
         ),
         migrations.CreateModel(
-            name='TimeEntryBatchItem',
+            name='ChangeBatchItem',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('index', models.PositiveIntegerField(help_text='Position of the item in the planned batch')),
-                ('action', models.PositiveSmallIntegerField(choices=[(1, 'Create'), (2, 'Update'), (3, 'Delete')])),
-                ('time_entry_id', models.PositiveBigIntegerField(blank=True, help_text='Kept after the entry is deleted. Set on apply for created entries', null=True)),
+                ('action', models.PositiveSmallIntegerField(choices=[(1, 'Create'), (2, 'Update'), (3, 'Delete'), (4, 'Archive'), (5, 'Unarchive')])),
+                ('target_id', models.PositiveBigIntegerField(blank=True, help_text='Id of the changed record. Kept after the record is deleted. Set on apply for created records', null=True)),
                 ('before', models.JSONField(blank=True, null=True)),
                 ('after', models.JSONField(blank=True, null=True)),
-                ('batch', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='items', to='track.timeentrybatch')),
-                ('user', models.ForeignKey(help_text='Owner of the time entry', on_delete=django.db.models.deletion.PROTECT, related_name='+', to=settings.AUTH_USER_MODEL)),
+                ('batch', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='items', to='track.changebatch')),
+                ('user', models.ForeignKey(blank=True, help_text='Owner of the time entry. Empty for other kinds', null=True, on_delete=django.db.models.deletion.PROTECT, related_name='+', to=settings.AUTH_USER_MODEL)),
             ],
             options={
                 'ordering': ['batch', 'index'],
-                'indexes': [models.Index(fields=['user', 'batch'], name='track_timee_user_id_1c404c_idx')],
+                'indexes': [models.Index(fields=['user', 'batch'], name='track_chang_user_id_9d0966_idx'), models.Index(fields=['target_id'], name='track_chang_target__d920a2_idx')],
             },
         ),
         migrations.AddConstraint(
-            model_name='timeentrybatchitem',
-            constraint=models.UniqueConstraint(fields=('batch', 'index'), name='track_time_entry_batch_item_unique_index'),
+            model_name='changebatchitem',
+            constraint=models.UniqueConstraint(fields=('batch', 'index'), name='track_change_batch_item_unique_index'),
         ),
     ]

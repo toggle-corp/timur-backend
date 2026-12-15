@@ -11,28 +11,32 @@ from strawberry_django.pagination import OffsetPaginationInput
 
 from apps.api_token.scopes import ApiTokenScope, field_scope
 from main.graphql.context import Info
-from utils.strawberry.paginations import CountList, pagination_field
+from utils.strawberry.paginations import CountList, get_count_list, pagination_field
 
 from . import aggregates
 from .aggregates import TimeEntryAggregateHavingInput, TimeEntryAggregateOrderInput
+from .change_batches import managed_kinds
 from .enums import TimeEntryAggregateGroupByEnum
-from .filters import ContractFilter, TaskFilter, TimeEntryBatchFilter, TimeEntryBatchItemFilter, TimeEntryFilter
-from .models import TimeEntry
-from .orders import ContractOrder, TaskOrder, TimeEntryBatchItemOrder, TimeEntryBatchOrder, TimeEntryOrder
-from .permissions import time_entry_managers_only
+from .filters import ChangeBatchFilter, ChangeBatchItemFilter, ContractFilter, TaskFilter, TimeEntryFilter
+from .models import ChangeBatch, ChangeBatchItem, TimeEntry
+from .orders import ChangeBatchItemOrder, ChangeBatchOrder, ContractOrder, TaskOrder, TimeEntryOrder
+from .permissions import change_batch_managers_only, time_entry_managers_only
 from .types import (
+    ChangeBatchItemType,
+    ChangeBatchType,
     ContractType,
     DailySummaryType,
     TaskType,
     TimeEntryAggregateListType,
     TimeEntryAggregateRowType,
-    TimeEntryBatchItemType,
-    TimeEntryBatchType,
     TimeEntryType,
 )
 
 DAILY_SUMMARY_MAX_DAYS = 366
 TIME_ENTRIES_MAX_PAGINATION_LIMIT = 1000
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 
 @strawberry.type
@@ -65,24 +69,43 @@ class PrivateQuery:
         metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
     )
 
-    time_entry_batches: CountList[TimeEntryBatchType] = pagination_field(
-        pagination=True,
-        filters=TimeEntryBatchFilter,
-        order=TimeEntryBatchOrder,
-        description="Bulk time entry batches of all users. Superusers and users who can manage all time entries only.",
-        extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
+    @strawberry_django.field(
+        description=(
+            "Change batches of all users, of the kinds the user can manage. Superusers see every kind."
+            " Only users who can manage at least one kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ApiTokenScope.CHANGE_AUDIT_READ),
     )
+    async def change_batches(
+        self,
+        info: Info,
+        filters: ChangeBatchFilter | None = strawberry.UNSET,
+        order: ChangeBatchOrder | None = strawberry.UNSET,
+        pagination: OffsetPaginationInput | None = strawberry.UNSET,
+    ) -> CountList[ChangeBatchType]:
+        kinds = await sync_to_async(managed_kinds)(typing.cast("User", info.context.request.user))
+        queryset = ChangeBatch.objects.filter(kind__in=kinds)
+        return get_count_list(ChangeBatchType, queryset, info, filters=filters, order=order, pagination=pagination)
 
-    time_entry_batch_items: CountList[TimeEntryBatchItemType] = pagination_field(
-        pagination=True,
-        filters=TimeEntryBatchItemFilter,
-        order=TimeEntryBatchItemOrder,
-        description="Items of the bulk time entry batches of all users. Superusers and users who can manage all"
-        " time entries only.",
-        extensions=[time_entry_managers_only()],
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_AUDIT_READ),
+    @strawberry_django.field(
+        description=(
+            "Items of the change batches of all users, of the kinds the user can manage. Superusers see every kind."
+            " Only users who can manage at least one kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ApiTokenScope.CHANGE_AUDIT_READ),
     )
+    async def change_batch_items(
+        self,
+        info: Info,
+        filters: ChangeBatchItemFilter | None = strawberry.UNSET,
+        order: ChangeBatchItemOrder | None = strawberry.UNSET,
+        pagination: OffsetPaginationInput | None = strawberry.UNSET,
+    ) -> CountList[ChangeBatchItemType]:
+        kinds = await sync_to_async(managed_kinds)(typing.cast("User", info.context.request.user))
+        queryset = ChangeBatchItem.objects.filter(batch__kind__in=kinds)
+        return get_count_list(ChangeBatchItemType, queryset, info, filters=filters, order=order, pagination=pagination)
 
     @strawberry_django.field(
         description=(

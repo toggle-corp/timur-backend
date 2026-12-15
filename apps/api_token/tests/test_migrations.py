@@ -13,7 +13,7 @@ class TestRenameTimeEntryScopesMigration(TestCase):
         own = ApiTokenFactory.create(scopes=["time_entry:read", "time_entry:write", "journal:read"])
         manager = ApiTokenFactory.create(scopes=["all_time_entry:read", "time_entry:read"])
         manager_write = ApiTokenFactory.create(
-            scopes=["all_time_entry:write", "all_time_entry:read", "time_entry:read", "time_entry_audit:read"],
+            scopes=["all_time_entry:write", "all_time_entry:read", "time_entry:read", "change_audit:read"],
         )
         other = ApiTokenFactory.create(scopes=["project:read"])
         before = {token.pk: list(token.scopes) for token in (own, manager, manager_write, other)}
@@ -27,7 +27,7 @@ class TestRenameTimeEntryScopesMigration(TestCase):
             "time_entry:write",
             "time_entry:read",
             "my_time_entry:read",
-            "time_entry_audit:read",
+            "change_audit:read",
         ]
         assert other.scopes == ["project:read"]
 

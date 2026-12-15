@@ -17,8 +17,8 @@ from utils.common import get_queryset_for_model
 from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import GenericScalar, TimeDuration, string_field
 
-from .enums import TimeEntryBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
-from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from .enums import ChangeBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 
 
 @type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
@@ -111,13 +111,13 @@ class TimeEntryType(ClientIdMixin):
         return await info.context.dl.track.load_task.load(root.task_id)
 
 
-# Batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (time_entry:write),
-# `timeEntryBatches` and `timeEntryBatchItems` (time_entry_audit:read), which carry the scopes.
+# Change batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (the write scope of
+# each kind), `changeBatches` and `changeBatchItems` (change_audit:read), which carry the scopes.
 
 
 @type_scope(ScopeTag.NO_SCOPE)
 @strawberry.type
-class TimeEntryBatchErrorType:
+class ChangeBatchErrorType:
     index: int | None = strawberry.field(description="Position of the item in the batch. Empty for batch errors.")
     field: str
     messages: list[str]
@@ -125,37 +125,41 @@ class TimeEntryBatchErrorType:
 
 @type_scope(ScopeTag.NO_SCOPE)
 @strawberry.type
-class TimeEntryBatchCreatedEntryType:
+class ChangeBatchCreatedTargetType:
     client_id: str
     id: strawberry.ID
 
 
 @type_scope(ScopeTag.NO_SCOPE)
-@strawberry_django.type(TimeEntryBatchItem)
-class TimeEntryBatchItemType:
+@strawberry_django.type(ChangeBatchItem)
+class ChangeBatchItemType:
     id: strawberry.ID
     batch_id: strawberry.ID
     index: int
-    time_entry_id: strawberry.ID | None
-    user_id: strawberry.ID
+    target_id: strawberry.ID | None = strawberry_django.field(
+        description="Id of the changed record. Empty for a create until the batch is applied.",
+    )
+    user_id: strawberry.ID | None = strawberry_django.field(description="Owner of the time entry. Empty for other kinds.")
     before: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
     after: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
 
-    action = enum_field(TimeEntryBatchItem.action)
-    action_display = enum_display_field(TimeEntryBatchItem.action)
+    action = enum_field(ChangeBatchItem.action)
+    action_display = enum_display_field(ChangeBatchItem.action)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
-        return get_queryset_for_model(TimeEntryBatchItem, queryset)
+        return get_queryset_for_model(ChangeBatchItem, queryset)
 
-    @strawberry_django.field(description="Owner of the time entry")
-    async def user(self, root: TimeEntryBatchItem, info: Info) -> UserType:
+    @strawberry_django.field(description="Owner of the time entry. Empty for other kinds.")
+    async def user(self, root: ChangeBatchItem, info: Info) -> UserType | None:
+        if root.user_id is None:
+            return None
         return await info.context.dl.user.load_user.load(root.user_id)
 
 
 @type_scope(ScopeTag.NO_SCOPE)
-@strawberry_django.type(TimeEntryBatch)
-class TimeEntryBatchType:
+@strawberry_django.type(ChangeBatch)
+class ChangeBatchType:
     id: strawberry.ID
     actor_id: strawberry.ID
     api_token_id: strawberry.ID | None
@@ -165,68 +169,70 @@ class TimeEntryBatchType:
     created_at: strawberry.auto
     applied_at: strawberry.auto
 
-    auth_method = enum_field(TimeEntryBatch.auth_method)
-    auth_method_display = enum_display_field(TimeEntryBatch.auth_method)
-    applied_auth_method = enum_field(TimeEntryBatch.applied_auth_method)
-    applied_auth_method_display = enum_display_field(TimeEntryBatch.applied_auth_method)
-    api_token_name = string_field(TimeEntryBatch.api_token_name)
-    applied_api_token_name = string_field(TimeEntryBatch.applied_api_token_name)
-    reason = string_field(TimeEntryBatch.reason)
-    client_label = string_field(TimeEntryBatch.client_label)
+    kind = enum_field(ChangeBatch.kind)
+    kind_display = enum_display_field(ChangeBatch.kind)
+    auth_method = enum_field(ChangeBatch.auth_method)
+    auth_method_display = enum_display_field(ChangeBatch.auth_method)
+    applied_auth_method = enum_field(ChangeBatch.applied_auth_method)
+    applied_auth_method_display = enum_display_field(ChangeBatch.applied_auth_method)
+    api_token_name = string_field(ChangeBatch.api_token_name)
+    applied_api_token_name = string_field(ChangeBatch.applied_api_token_name)
+    reason = string_field(ChangeBatch.reason)
+    client_label = string_field(ChangeBatch.client_label)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
-        return get_queryset_for_model(TimeEntryBatch, queryset)
+        return get_queryset_for_model(ChangeBatch, queryset)
 
     @strawberry_django.field(description="A planned batch past its expiry is shown as EXPIRED")
-    def state(self, root: TimeEntryBatch) -> TimeEntryBatchStateEnum:  # type: ignore[reportInvalidTypeForm]
+    def state(self, root: ChangeBatch) -> ChangeBatchStateEnum:  # type: ignore[reportInvalidTypeForm]
         return root.get_state()
 
     @strawberry_django.field
-    def expires_at(self, root: TimeEntryBatch) -> datetime.datetime:
+    def expires_at(self, root: ChangeBatch) -> datetime.datetime:
         return root.expires_at
 
     @strawberry_django.field(description="Errors that failed the apply")
-    def failure(self, root: TimeEntryBatch) -> list[TimeEntryBatchErrorType] | None:
+    def failure(self, root: ChangeBatch) -> list[ChangeBatchErrorType] | None:
         if root.failure is None:
             return None
-        return [TimeEntryBatchErrorType(**error) for error in root.failure]
+        return [ChangeBatchErrorType(**error) for error in root.failure]
 
     @strawberry_django.field(description="User who planned the batch")
-    async def actor(self, root: TimeEntryBatch, info: Info) -> UserType:
+    async def actor(self, root: ChangeBatch, info: Info) -> UserType:
         return await info.context.dl.user.load_user.load(root.actor_id)
 
     @strawberry_django.field(description="Number of items in the batch")
-    async def item_count(self, root: TimeEntryBatch, info: Info) -> int:
-        return await info.context.dl.track.load_time_entry_batch_item_count.load(root.pk)
+    async def item_count(self, root: ChangeBatch, info: Info) -> int:
+        return await info.context.dl.track.load_change_batch_item_count.load(root.pk)
 
 
 @type_scope(ScopeTag.NO_SCOPE)
-@strawberry_django.type(TimeEntryBatch, description="A batch with all its items, returned by the batch mutations")
-class TimeEntryBatchWithItemsType(TimeEntryBatchType):
-    @strawberry_django.field(description=f"All items of the batch (at most {TimeEntryBatch.MAX_ITEMS})")
-    async def items(self, root: TimeEntryBatch, info: Info) -> list[TimeEntryBatchItemType]:
-        return await info.context.dl.track.load_time_entry_batch_items.load(root.pk)
+@strawberry_django.type(ChangeBatch, description="A batch with all its items, returned by the batch mutations")
+class ChangeBatchWithItemsType(ChangeBatchType):
+    @strawberry_django.field(description=f"All items of the batch (at most {ChangeBatch.MAX_ITEMS})")
+    async def items(self, root: ChangeBatch, info: Info) -> list[ChangeBatchItemType]:
+        return await info.context.dl.track.load_change_batch_items.load(root.pk)
 
-    @strawberry_django.field(description="Ids of the entries created by an applied batch, by client id")
-    async def created_entries(self, root: TimeEntryBatch, info: Info) -> list[TimeEntryBatchCreatedEntryType]:
+    @strawberry_django.field(description="Ids of the records created by an applied batch, by client id")
+    async def created_targets(self, root: ChangeBatch, info: Info) -> list[ChangeBatchCreatedTargetType]:
         items = typing.cast(
-            "list[TimeEntryBatchItem]",
-            await info.context.dl.track.load_time_entry_batch_items.load(root.pk),
+            "list[ChangeBatchItem]",
+            await info.context.dl.track.load_change_batch_items.load(root.pk),
         )
         return [
-            TimeEntryBatchCreatedEntryType(client_id=item.after["clientId"], id=strawberry.ID(str(item.time_entry_id)))
+            ChangeBatchCreatedTargetType(client_id=item.after["clientId"], id=strawberry.ID(str(item.target_id)))
             for item in items
-            if item.action == TimeEntryBatchItem.Action.CREATE and item.time_entry_id is not None and item.after
+            if item.action == ChangeBatchItem.Action.CREATE and item.target_id is not None and item.after
         ]
 
 
 @type_scope(ScopeTag.NO_SCOPE)
 @strawberry.type
-class TimeEntryBatchMutationResponseType:
+class ChangeBatchMutationResponseType:
     ok: bool = True
-    errors: list[TimeEntryBatchErrorType] = strawberry.field(default_factory=list)
-    result: TimeEntryBatchWithItemsType | None = None
+    errors: list[ChangeBatchErrorType] = strawberry.field(default_factory=list)
+    result: ChangeBatchWithItemsType | None = None
 
 
 def _id(value: int | None) -> strawberry.ID | None:

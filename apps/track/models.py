@@ -150,14 +150,19 @@ class TimeEntry(models.Model):
             raise ValidationError(_("Duration adjustment shouldn't generate negative duration"))
 
 
-class TimeEntryBatch(models.Model):
+class ChangeBatch(models.Model):
     """
-    A set of time entry changes planned by a user who can manage all time entries, applied in one transaction
+    A set of changes to one kind of record, planned by a user who can manage that kind, applied in one transaction
     """
 
     MAX_ITEMS = 1000
     CLIENT_LABEL_MAX_LENGTH = 255
     EXPIRES_AFTER = datetime.timedelta(hours=24)
+
+    class Kind(models.IntegerChoices):
+        TIME_ENTRY = 1, _("Time entry")
+        TASK = 2, _("Task")
+        CONTRACT = 3, _("Contract")
 
     class State(models.IntegerChoices):
         PLANNED = 1, _("Planned")
@@ -170,6 +175,7 @@ class TimeEntryBatch(models.Model):
         SESSION = 1, _("Session")
         API_TOKEN = 2, _("API token")
 
+    kind = models.PositiveSmallIntegerField(choices=Kind.choices)
     actor = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
     auth_method = models.PositiveSmallIntegerField(choices=AuthMethod.choices)
     api_token = models.ForeignKey(
@@ -228,13 +234,16 @@ class TimeEntryBatch(models.Model):
     actor_id: int
     api_token_id: int | None
     applied_api_token_id: int | None
-    items: models.QuerySet["TimeEntryBatchItem"]
+    items: models.QuerySet["ChangeBatchItem"]
     get_state_display: typing.Callable[..., str]
 
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]
         ordering = ["-id"]
-        verbose_name = _("time entry batch")
-        verbose_name_plural = _("time entry batches")
+        verbose_name = _("change batch")
+        verbose_name_plural = _("change batches")
+        indexes = [
+            models.Index(fields=["kind", "-id"]),
+        ]
 
     @typing.override
     def __str__(self):
@@ -247,7 +256,7 @@ class TimeEntryBatch(models.Model):
     def is_expired(self, now: datetime.datetime | None = None) -> bool:
         return self.expires_at <= (now or timezone.now())
 
-    def get_state(self, now: datetime.datetime | None = None) -> "TimeEntryBatch.State":
+    def get_state(self, now: datetime.datetime | None = None) -> "ChangeBatch.State":
         """
         The stored state, with a planned batch past its expiry shown as expired
         """
@@ -256,25 +265,34 @@ class TimeEntryBatch(models.Model):
         return self.State(self.state)
 
 
-class TimeEntryBatchItem(models.Model):
+class ChangeBatchItem(models.Model):
     """
-    One time entry change of a batch, with the entry's values before and after the change
+    One change of a batch, with the target's values before and after the change
     """
 
     class Action(models.IntegerChoices):
         CREATE = 1, _("Create")
         UPDATE = 2, _("Update")
         DELETE = 3, _("Delete")
+        ARCHIVE = 4, _("Archive")
+        UNARCHIVE = 5, _("Unarchive")
 
-    batch = models.ForeignKey(TimeEntryBatch, on_delete=models.CASCADE, related_name="items")
+    batch = models.ForeignKey(ChangeBatch, on_delete=models.CASCADE, related_name="items")
     index = models.PositiveIntegerField(help_text=_("Position of the item in the planned batch"))
     action = models.PositiveSmallIntegerField(choices=Action.choices)
-    time_entry_id = models.PositiveBigIntegerField(
+    target_id = models.PositiveBigIntegerField(
         null=True,
         blank=True,
-        help_text=_("Kept after the entry is deleted. Set on apply for created entries"),
+        help_text=_("Id of the changed record. Kept after the record is deleted. Set on apply for created records"),
     )
-    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+", help_text=_("Owner of the time entry"))
+    user = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("Owner of the time entry. Empty for other kinds"),
+    )
     before = models.JSONField(null=True, blank=True)
     after = models.JSONField(null=True, blank=True)
 
@@ -282,16 +300,17 @@ class TimeEntryBatchItem(models.Model):
     id: int
     pk: int
     batch_id: int
-    user_id: int
+    user_id: int | None
     get_action_display: typing.Callable[..., str]
 
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]
         ordering = ["batch", "index"]
         constraints = [
-            models.UniqueConstraint(fields=["batch", "index"], name="track_time_entry_batch_item_unique_index"),
+            models.UniqueConstraint(fields=["batch", "index"], name="track_change_batch_item_unique_index"),
         ]
         indexes = [
             models.Index(fields=["user", "batch"]),
+            models.Index(fields=["target_id"]),
         ]
 
     @typing.override

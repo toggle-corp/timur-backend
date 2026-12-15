@@ -14,6 +14,6 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='apitoken',
             name='scopes',
-            field=django.contrib.postgres.fields.ArrayField(base_field=models.CharField(choices=[('time_entry:read', 'Time entries: read'), ('time_entry:write', 'Time entries: write'), ('journal:read', 'Journal: read'), ('journal:write', 'Journal: write'), ('project:read', 'Projects: read'), ('user:read', 'Users: read'), ('event:read', 'Events: read'), ('all_time_entry:read', "All users' time entries: read"), ('all_time_entry:write', "All users' time entries: write"), ('time_entry_audit:read', 'Time entry audit: read')], max_length=32), default=list, size=None),
+            field=django.contrib.postgres.fields.ArrayField(base_field=models.CharField(choices=[('time_entry:read', 'Time entries: read'), ('time_entry:write', 'Time entries: write'), ('journal:read', 'Journal: read'), ('journal:write', 'Journal: write'), ('project:read', 'Projects: read'), ('user:read', 'Users: read'), ('event:read', 'Events: read'), ('all_time_entry:read', "All users' time entries: read"), ('all_time_entry:write', "All users' time entries: write"), ('change_audit:read', 'Change audit: read')], max_length=32), default=list, size=None),
         ),
     ]

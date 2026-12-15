@@ -56,7 +56,7 @@ class ApiTokenScope(models.TextChoices):
     EVENT_READ = "event:read", _("Events: read")
     TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
     TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
-    TIME_ENTRY_AUDIT_READ = "time_entry_audit:read", _("Time entry audit: read")
+    CHANGE_AUDIT_READ = "change_audit:read", _("Change audit: read")
     LEAVE_READ = "leave:read", _("All users' leave and work from home: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
@@ -103,9 +103,9 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Plan, apply and discard bulk changes to the time entries of every user. Only works for users with the"
         " permission to manage all time entries.",
     ),
-    ApiTokenScope.TIME_ENTRY_AUDIT_READ: _(
-        "Read the record of bulk time entry changes made by every user. Only works for users with the permission"
-        " to manage all time entries.",
+    ApiTokenScope.CHANGE_AUDIT_READ: _(
+        "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
+        " (time entries).",
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
@@ -131,9 +131,9 @@ API_TOKEN_RESOURCES = {
             " time entries.",
         ),
     ),
-    "time_entry_audit": (
-        _("Time entry audit"),
-        _("Record of bulk time entry changes. Only for users with the permission to manage all time entries."),
+    "change_audit": (
+        _("Change audit"),
+        _("Record of bulk changes, for the kinds of records the token's user can manage."),
     ),
     "leave": (
         _("All users' leave & WFH"),
@@ -315,6 +315,27 @@ def check_token_scopes(info, *scopes: ApiTokenScope) -> None:
     missing = sorted({scope.value for scope in scopes if scope.value not in token_scopes})
     if missing:
         raise missing_scope_error(missing)
+
+
+def check_token_any_scope(info, *scopes: ApiTokenScope) -> None:
+    """
+    Raise the missing scope error when a token request has none of `scopes`. Session requests pass.
+    For fields whose scope depends on the object they act on, checked again once the object is known.
+    """
+    request = getattr(info.context, "request", None)
+    token = getattr(request, "api_token", None)
+    if token is None:
+        return
+    token_scopes = with_implied_scopes(token.scopes)
+    if any(scope.value in token_scopes for scope in scopes):
+        return
+    values = sorted(scope.value for scope in scopes)
+    if len(values) == 1:
+        raise missing_scope_error(values)
+    raise GraphQLError(
+        f"missing scope: one of {', '.join(values)}",
+        extensions={"code": "missing_scope", "scopes": values},
+    )
 
 
 class ApiTokenScopeExtension(SchemaExtension):

@@ -8,13 +8,14 @@ from django.utils import timezone
 from apps.common.models import Event
 from utils.strawberry.enums import get_enum_name_from_django_field
 
-from .models import TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from .models import ChangeBatch, ChangeBatchItem, TimeEntry
 
 TimeEntryTypeEnum = strawberry.enum(TimeEntry.Type, name="TimeEntryTypeEnum")
 TimeEntryStatusEnum = strawberry.enum(TimeEntry.Status, name="TimeEntryStatusEnum")
-TimeEntryBatchStateEnum = strawberry.enum(TimeEntryBatch.State, name="TimeEntryBatchStateEnum")
-TimeEntryBatchAuthMethodEnum = strawberry.enum(TimeEntryBatch.AuthMethod, name="TimeEntryBatchAuthMethodEnum")
-TimeEntryBatchItemActionEnum = strawberry.enum(TimeEntryBatchItem.Action, name="TimeEntryBatchItemActionEnum")
+ChangeBatchKindEnum = strawberry.enum(ChangeBatch.Kind, name="ChangeBatchKindEnum")
+ChangeBatchStateEnum = strawberry.enum(ChangeBatch.State, name="ChangeBatchStateEnum")
+ChangeBatchAuthMethodEnum = strawberry.enum(ChangeBatch.AuthMethod, name="ChangeBatchAuthMethodEnum")
+ChangeBatchItemActionEnum = strawberry.enum(ChangeBatchItem.Action, name="ChangeBatchItemActionEnum")
 
 
 logger = logging.getLogger(__name__)
@@ -40,10 +41,11 @@ enum_map = {
     for field, enum in (
         (TimeEntry.type, TimeEntryTypeEnum),
         (TimeEntry.status, TimeEntryStatusEnum),
-        (TimeEntryBatch.state, TimeEntryBatchStateEnum),
-        (TimeEntryBatch.auth_method, TimeEntryBatchAuthMethodEnum),
-        (TimeEntryBatch.applied_auth_method, TimeEntryBatchAuthMethodEnum),
-        (TimeEntryBatchItem.action, TimeEntryBatchItemActionEnum),
+        (ChangeBatch.kind, ChangeBatchKindEnum),
+        (ChangeBatch.state, ChangeBatchStateEnum),
+        (ChangeBatch.auth_method, ChangeBatchAuthMethodEnum),
+        (ChangeBatch.applied_auth_method, ChangeBatchAuthMethodEnum),
+        (ChangeBatchItem.action, ChangeBatchItemActionEnum),
     )
 }
 

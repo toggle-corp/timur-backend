@@ -514,7 +514,7 @@ class TestUserAvailabilitiesScope(ScopeTestCase):
         Journal.objects.create(user=self.user, date=self.date, leave_type=Journal.LeaveType.FULL)
 
     def test_needs_leave_read(self):
-        for scopes in ([S.JOURNAL_READ, S.USER_READ], [S.TIME_ENTRY_WRITE, S.TIME_ENTRY_AUDIT_READ]):
+        for scopes in ([S.JOURNAL_READ, S.USER_READ], [S.TIME_ENTRY_WRITE, S.CHANGE_AUDIT_READ]):
             content = self.token_query(self.QUERY, scopes)
             assert self.error_messages(content) == {"missing scope: leave:read"}, scopes
         content = self.token_query(self.QUERY, [S.LEAVE_READ])

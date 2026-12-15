@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('track', '0024_timeentrybatch_timeentrybatchitem_and_more'),
+        ('track', '0024_changebatch_changebatchitem_and_more'),
     ]
 
     operations = [

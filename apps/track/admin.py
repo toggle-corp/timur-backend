@@ -16,7 +16,7 @@ from ulid import ULID
 from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.slack_availability.admin import SuperuserOnlyAdminMixin
 
-from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 
 
 class ContractTaskInline(UserResourceTabularInline):
@@ -238,19 +238,20 @@ class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
         return text[:100] + "..."
 
 
-# Time Entry Batch ----------------------------------------------
-class TimeEntryBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
-    model = TimeEntryBatchItem
-    fields = ("index", "action", "time_entry_id", "user", "before", "after")
+# Change Batch --------------------------------------------------
+class ChangeBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
+    model = ChangeBatchItem
+    fields = ("index", "action", "target_id", "user", "before", "after")
     readonly_fields = fields
     ordering = ("index",)
     extra = 0
 
 
-@admin.register(TimeEntryBatch)
-class TimeEntryBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+@admin.register(ChangeBatch)
+class ChangeBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
+        "kind",
         "actor",
         "get_state",
         "auth_method",
@@ -264,10 +265,12 @@ class TimeEntryBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
         ("created_at", DateRangeQuickSelectListFilterBuilder()),
         AutocompleteFilterFactory("Actor", "actor"),
         AutocompleteFilterFactory("Affected user", "items__user"),
+        "kind",
         "state",
         "auth_method",
     )
     fields = (
+        "kind",
         "actor",
         "auth_method",
         "api_token",
@@ -285,16 +288,16 @@ class TimeEntryBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
         "applied_ip",
     )
     readonly_fields = fields
-    inlines = (TimeEntryBatchItemInline,)
+    inlines = (ChangeBatchItemInline,)
 
     @typing.override
-    def get_queryset(self, request: HttpRequest) -> models.QuerySet[TimeEntryBatch]:
+    def get_queryset(self, request: HttpRequest) -> models.QuerySet[ChangeBatch]:
         return (
             super().get_queryset(request).select_related("actor").annotate(item_count=models.Count("items", distinct=True))
         )
 
     @admin.display(description="State", ordering="state")
-    def get_state(self, obj: TimeEntryBatch):
+    def get_state(self, obj: ChangeBatch):
         return obj.get_state().label
 
     @admin.display(description="Items", ordering="item_count")

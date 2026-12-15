@@ -8,13 +8,14 @@ from apps.user.enums import UserDepartmentTypeEnum
 from main.graphql.context import Info
 
 from .enums import (
-    TimeEntryBatchItemActionEnum,
-    TimeEntryBatchStateEnum,
+    ChangeBatchItemActionEnum,
+    ChangeBatchKindEnum,
+    ChangeBatchStateEnum,
     TimeEntryDateFilterEnum,
     TimeEntryStatusEnum,
     TimeEntryTypeEnum,
 )
-from .models import Contract, Task, TimeEntry, TimeEntryBatch, TimeEntryBatchItem
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 
 
 @strawberry_django.filters.filter(Contract, lookups=True)
@@ -181,10 +182,19 @@ class TimeEntryFilter:
         return queryset, models.Q(**{f"{prefix}is_billable": value})
 
 
-@strawberry_django.filters.filter(TimeEntryBatch, lookups=True)
-class TimeEntryBatchFilter:
+@strawberry_django.filters.filter(ChangeBatch, lookups=True)
+class ChangeBatchFilter:
     id: strawberry.auto
     created_at: strawberry.auto
+
+    @strawberry_django.filter_field
+    def kind(
+        self,
+        queryset: models.QuerySet,
+        value: ChangeBatchKindEnum,  # type: ignore[reportInvalidTypeForm]
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}kind": value})
 
     @strawberry_django.filter_field
     def actors(
@@ -195,29 +205,29 @@ class TimeEntryBatchFilter:
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}actor__in": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Owners of the changed time entries")
     def affected_users(
         self,
         queryset: models.QuerySet,
         value: list[strawberry.ID],
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
-        items = TimeEntryBatchItem.objects.filter(batch=models.OuterRef(f"{prefix}pk"), user__in=value)
+        items = ChangeBatchItem.objects.filter(batch=models.OuterRef(f"{prefix}pk"), user__in=value)
         return queryset, models.Q(models.Exists(items))
 
     @strawberry_django.filter_field
     def states(
         self,
         queryset: models.QuerySet,
-        value: list[TimeEntryBatchStateEnum],  # type: ignore[reportInvalidTypeForm]
+        value: list[ChangeBatchStateEnum],  # type: ignore[reportInvalidTypeForm]
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         # A planned batch past its expiry counts as expired
-        State = TimeEntryBatch.State
+        State = ChangeBatch.State
         expired_planned = models.Q(
             **{
                 f"{prefix}state": State.PLANNED,
-                f"{prefix}created_at__lte": timezone.now() - TimeEntryBatch.EXPIRES_AFTER,
+                f"{prefix}created_at__lte": timezone.now() - ChangeBatch.EXPIRES_AFTER,
             },
         )
         q = models.Q(**{f"{prefix}pk__in": []})
@@ -231,8 +241,8 @@ class TimeEntryBatchFilter:
         return queryset, q
 
 
-@strawberry_django.filters.filter(TimeEntryBatchItem, lookups=True)
-class TimeEntryBatchItemFilter:
+@strawberry_django.filters.filter(ChangeBatchItem, lookups=True)
+class ChangeBatchItemFilter:
     @strawberry_django.filter_field
     def batch(
         self,
@@ -241,6 +251,15 @@ class TimeEntryBatchItemFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}batch": value})
+
+    @strawberry_django.filter_field(description="Kind of the item's batch")
+    def kind(
+        self,
+        queryset: models.QuerySet,
+        value: ChangeBatchKindEnum,  # type: ignore[reportInvalidTypeForm]
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        return queryset, models.Q(**{f"{prefix}batch__kind": value})
 
     @strawberry_django.filter_field(description="Owner of the time entry")
     def user(
@@ -255,16 +274,16 @@ class TimeEntryBatchItemFilter:
     def action(
         self,
         queryset: models.QuerySet,
-        value: TimeEntryBatchItemActionEnum,  # type: ignore[reportInvalidTypeForm]
+        value: ChangeBatchItemActionEnum,  # type: ignore[reportInvalidTypeForm]
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}action": value})
 
-    @strawberry_django.filter_field(description="Id of the changed time entry")
-    def entry_id(
+    @strawberry_django.filter_field(description="Id of the changed record. Combine with kind.")
+    def target_id(
         self,
         queryset: models.QuerySet,
         value: strawberry.ID,
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
-        return queryset, models.Q(**{f"{prefix}time_entry_id": value})
+        return queryset, models.Q(**{f"{prefix}target_id": value})
