@@ -152,6 +152,7 @@ CHANGE_BATCH_ITEMS = """
 """
 
 PERMISSION_DENIED = "Only users who can manage all time entries can access this"
+CHANGE_BATCH_PERMISSION_DENIED = "Only users who can manage all time entries, tasks or contracts can access this"
 
 
 def new_client_id() -> str:
@@ -263,16 +264,16 @@ class BatchTestCase(TestCase):
 class TestBatchAccess(BatchTestCase):
     def test_session_without_permission_denied(self):
         self.force_login(self.user)
-        for query, variables in [
-            (PLAN, self.plan_data([self.create_item()])),
-            (APPLY, {"id": "1"}),
-            (DISCARD, {"id": "1"}),
-            (CHANGE_BATCHES, {}),
-            (CHANGE_BATCH_ITEMS, {}),
+        for query, variables, message in [
+            (PLAN, self.plan_data([self.create_item()]), PERMISSION_DENIED),
+            (APPLY, {"id": "1"}, CHANGE_BATCH_PERMISSION_DENIED),
+            (DISCARD, {"id": "1"}, CHANGE_BATCH_PERMISSION_DENIED),
+            (CHANGE_BATCHES, {}, CHANGE_BATCH_PERMISSION_DENIED),
+            (CHANGE_BATCH_ITEMS, {}, CHANGE_BATCH_PERMISSION_DENIED),
         ]:
             content = self.query_check(query, variables=variables, assert_errors=True)
             assert content["data"] is None
-            assert self.error_messages(content) == {PERMISSION_DENIED}
+            assert self.error_messages(content) == {message}
         assert not ChangeBatch.objects.exists()
 
     def test_superuser_allowed(self):
@@ -286,7 +287,9 @@ class TestBatchAccess(BatchTestCase):
             assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
             for query in (APPLY, DISCARD):
                 content = self.token_request(query, scopes, {"id": "1"})
-                assert self.error_messages(content) == {"missing scope: time_entry:write"}, (scopes, content)
+                assert self.error_messages(content) == {
+                    "missing scope: one of contract:write, task:write, time_entry:write",
+                }, (scopes, content)
         assert not ChangeBatch.objects.exists()
 
     def test_my_time_entry_write_token_cannot_read_all_or_plan(self):
@@ -316,7 +319,7 @@ class TestBatchAccess(BatchTestCase):
         assert self.error_messages(content) == {PERMISSION_DENIED}
         for query in (CHANGE_BATCHES, CHANGE_BATCH_ITEMS):
             content = self.token_request(query, [S.CHANGE_AUDIT_READ], user=self.user)
-            assert self.error_messages(content) == {PERMISSION_DENIED}, (query, content)
+            assert self.error_messages(content) == {CHANGE_BATCH_PERMISSION_DENIED}, (query, content)
         assert not ChangeBatch.objects.exists()
 
     @override_settings(TRUSTED_PROXY_NETWORKS=TEST_CLIENT_PROXY)

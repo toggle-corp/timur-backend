@@ -11,10 +11,24 @@ from utils.strawberry.mutations import get_serializer_context, process_input_dat
 from utils.strawberry.transformers import convert_serializer_to_type
 
 from .change_batches import HANDLERS, BatchError, ChangeHandler, apply_batch, discard_batch, get_handler, plan_batch
+from .change_batches.contract import contract_handler
+from .change_batches.task import task_handler
 from .change_batches.time_entry import time_entry_handler
 from .models import ChangeBatch
-from .permissions import change_batch_managers_only, time_entry_managers_only
-from .serializers import TimeEntryBatchCreateSerializer, TimeEntryBatchUpdateSerializer
+from .permissions import (
+    change_batch_managers_only,
+    contract_managers_only,
+    task_managers_only,
+    time_entry_managers_only,
+)
+from .serializers import (
+    ContractBatchCreateSerializer,
+    ContractBatchUpdateSerializer,
+    TaskBatchCreateSerializer,
+    TaskBatchUpdateSerializer,
+    TimeEntryBatchCreateSerializer,
+    TimeEntryBatchUpdateSerializer,
+)
 from .types import ChangeBatchErrorType, ChangeBatchMutationResponseType
 
 if typing.TYPE_CHECKING:
@@ -23,6 +37,13 @@ if typing.TYPE_CHECKING:
 
 TimeEntryBatchCreateInput = convert_serializer_to_type(TimeEntryBatchCreateSerializer, name="TimeEntryBatchCreateInput")
 TimeEntryBatchUpdateInput = convert_serializer_to_type(TimeEntryBatchUpdateSerializer, name="TimeEntryBatchUpdateInput")
+TaskBatchCreateInput = convert_serializer_to_type(TaskBatchCreateSerializer, name="TaskBatchCreateInput")
+TaskBatchUpdateInput = convert_serializer_to_type(TaskBatchUpdateSerializer, name="TaskBatchUpdateInput")
+ContractBatchCreateInput = convert_serializer_to_type(ContractBatchCreateSerializer, name="ContractBatchCreateInput")
+ContractBatchUpdateInput = convert_serializer_to_type(ContractBatchUpdateSerializer, name="ContractBatchUpdateInput")
+
+ITEMS_DESCRIPTION = f"At most {ChangeBatch.MAX_ITEMS} items"
+CLIENT_LABEL_DESCRIPTION = "Free text to identify the script or tool that planned the batch"
 
 
 @strawberry.input
@@ -40,13 +61,43 @@ class TimeEntryBatchItemInput:
 @strawberry.input
 class TimeEntryBatchPlanInput:
     reason: str
-    items: list[TimeEntryBatchItemInput] = strawberry.field(
-        description=f"At most {ChangeBatch.MAX_ITEMS} items",
-    )
-    client_label: str | None = strawberry.field(
-        default=strawberry.UNSET,
-        description="Free text to identify the script or tool that planned the batch",
-    )
+    items: list[TimeEntryBatchItemInput] = strawberry.field(description=ITEMS_DESCRIPTION)
+    client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
+
+
+@strawberry.input(description="The record that an archive or unarchive item changes")
+class ChangeBatchTargetInput:
+    id: strawberry.ID
+
+
+@strawberry.input(one_of=True, description="One change. Set exactly one of create, update, archive or unarchive.")
+class TaskBatchItemInput:
+    create: TaskBatchCreateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    update: TaskBatchUpdateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    archive: ChangeBatchTargetInput | None = strawberry.UNSET
+    unarchive: ChangeBatchTargetInput | None = strawberry.UNSET
+
+
+@strawberry.input
+class TaskBatchPlanInput:
+    reason: str
+    items: list[TaskBatchItemInput] = strawberry.field(description=ITEMS_DESCRIPTION)
+    client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
+
+
+@strawberry.input(one_of=True, description="One change. Set exactly one of create, update, archive or unarchive.")
+class ContractBatchItemInput:
+    create: ContractBatchCreateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    update: ContractBatchUpdateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    archive: ChangeBatchTargetInput | None = strawberry.UNSET
+    unarchive: ChangeBatchTargetInput | None = strawberry.UNSET
+
+
+@strawberry.input
+class ContractBatchPlanInput:
+    reason: str
+    items: list[ContractBatchItemInput] = strawberry.field(description=ITEMS_DESCRIPTION)
+    client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
 
 
 def _response(batch: ChangeBatch | None, errors: list[BatchError]) -> ChangeBatchMutationResponseType:
@@ -115,6 +166,22 @@ class PrivateMutation:
     )
     async def plan_time_entry_batch(self, data: TimeEntryBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
         return await _plan(time_entry_handler, data, info)
+
+    @strawberry.mutation(
+        description="Validate changes to tasks and store them as a planned batch",
+        extensions=[task_managers_only()],
+        metadata=field_scope(ApiTokenScope.TASK_WRITE),
+    )
+    async def plan_task_batch(self, data: TaskBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
+        return await _plan(task_handler, data, info)
+
+    @strawberry.mutation(
+        description="Validate changes to contracts and store them as a planned batch",
+        extensions=[contract_managers_only()],
+        metadata=field_scope(ApiTokenScope.CONTRACT_WRITE),
+    )
+    async def plan_contract_batch(self, data: ContractBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
+        return await _plan(contract_handler, data, info)
 
     @strawberry.mutation(
         description=(

@@ -12,7 +12,7 @@ from utils.strawberry.serializers import (
 )
 from utils.ulid import validate_ulid
 
-from .models import TimeEntry
+from .models import Contract, Task, TimeEntry
 
 
 # FIXME: Use UserResourceSerializer later instead of TempClientIdMixin
@@ -94,4 +94,92 @@ class TimeEntryBatchUpdateSerializer(TimeEntrySerializer):
             "task": {"required": False},
             "date": {"required": False},
             "status": {"required": False},
+        }
+
+
+class TaskBatchCreateSerializer(serializers.ModelSerializer):
+    """
+    A task that a batch creates. Only used to validate: the batch writes the task.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Task
+        fields = (
+            "name",
+            "contract",
+            "estimated_hours",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class TaskBatchUpdateSerializer(serializers.ModelSerializer):
+    """
+    Changes a batch makes to an existing task. The client id can't change.
+    Only used to validate: the batch writes the task.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Task
+        fields = (
+            "id",
+            "name",
+            "contract",
+            "estimated_hours",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "contract": {"required": False},
+        }
+
+
+class ContractBatchCreateSerializer(serializers.ModelSerializer):
+    """
+    A contract that a batch creates. Only used to validate: the batch writes the contract.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Contract
+        fields = (
+            "name",
+            "project",
+            "description",
+            "total_estimated_hours",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class ContractBatchUpdateSerializer(serializers.ModelSerializer):
+    """
+    Changes a batch makes to an existing contract. The client id can't change.
+    Only used to validate: the batch writes the contract.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Contract
+        fields = (
+            "id",
+            "name",
+            "project",
+            "description",
+            "total_estimated_hours",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "project": {"required": False},
         }
