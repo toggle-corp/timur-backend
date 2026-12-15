@@ -6,7 +6,7 @@ from ulid import ULID
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import ChangeBatch, ChangeBatchItem, TimeEntry
+from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 
@@ -130,6 +130,73 @@ class TestTimeEntryAdmin(TestCase):
         billable.refresh_from_db()
         assert billable.is_billable is True
         assert [version.field_dict["is_billable"] for version in self.versions(billable)] == [False, True]
+
+
+class TestTaskAndContractAdminClientId(TestCase):
+    @classmethod
+    @typing.override
+    def setUpTestData(cls):
+        cls.superuser = UserFactory.create(is_staff=True, is_superuser=True)
+        ur_kwargs = dict(created_by=cls.superuser, modified_by=cls.superuser)
+        cls.project = ProjectFactory.create(
+            project_client=ClientFactory.create(**ur_kwargs),
+            contractor=ContractorFactory.create(**ur_kwargs),
+            **ur_kwargs,
+        )
+        cls.contract = ContractFactory.create(project=cls.project, **ur_kwargs)
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.superuser)
+
+    def form_data(self, model: str, **kwargs) -> dict:
+        if model == "contract":
+            data = {
+                "name": "Support",
+                "description": "",
+                "project": self.project.pk,
+                "tasks-TOTAL_FORMS": 0,
+                "tasks-INITIAL_FORMS": 0,
+            }
+        else:
+            data = {"name": "Review", "contract": self.contract.pk}
+        return {**data, **kwargs}
+
+    def test_add_form_has_generated_ulid(self):
+        for model in ("contract", "task"):
+            response = self.client.get(reverse(f"admin:track_{model}_add"))
+            assert response.status_code == 200
+            assert b'data-generate-ulid-for="id_client_id"' in response.content
+            client_id = response.context["adminform"].form["client_id"].value()
+            ULID.from_str(client_id)
+
+    def test_add_validates_client_id(self):
+        task = TaskFactory.create(contract=self.contract, created_by=self.superuser, modified_by=self.superuser)
+        for model, model_class, existing in (("contract", Contract, self.contract), ("task", Task, task)):
+            add_url = reverse(f"admin:track_{model}_add")
+            for invalid in ("not-a-ulid", str(ULID()).lower(), existing.client_id):
+                response = self.client.post(add_url, self.form_data(model, client_id=invalid))
+                assert response.status_code == 200, (model, invalid)
+                assert "client_id" in response.context["adminform"].form.errors, (model, invalid)
+            client_id = str(ULID())
+            response = self.client.post(add_url, self.form_data(model, client_id=client_id))
+            assert response.status_code == 302, response.content
+            created = model_class.objects.get(client_id=client_id)
+            assert (created.created_by, created.modified_by) == (self.superuser, self.superuser)
+
+    def test_client_id_read_only_on_change(self):
+        task = TaskFactory.create(contract=self.contract, created_by=self.superuser, modified_by=self.superuser)
+        for model, instance in (("contract", self.contract), ("task", task)):
+            change_url = reverse(f"admin:track_{model}_change", args=[instance.pk])
+            response = self.client.get(change_url)
+            assert response.status_code == 200
+            assert b"data-generate-ulid-for" not in response.content
+            old_client_id = instance.client_id
+            response = self.client.post(change_url, self.form_data(model, client_id=str(ULID())))
+            assert response.status_code == 302, response.content
+            instance.refresh_from_db()
+            assert instance.client_id == old_client_id
 
 
 class TestChangeBatchAdmin(TestCase):

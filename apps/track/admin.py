@@ -11,22 +11,63 @@ from django.utils.html import format_html
 from django.utils.translation import gettext, ngettext
 from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
-from ulid import ULID
 
 from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.slack_availability.admin import SuperuserOnlyAdminMixin
+from utils.ulid import validate_ulid
 
 from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+
+
+class ClientIdWidget(AdminTextInputWidget):
+    """
+    Text input with a button that fills it with a new ULID
+    """
+
+    class Media:
+        css = {"all": ("css/admin-client-id.css",)}
+        js = ("js/admin-client-id.js",)
+
+    @typing.override
+    def render(self, name, value, attrs=None, renderer=None):
+        html = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<span class="client-id-widget">{}'
+            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
+            html,
+            (attrs or {}).get("id", ""),
+            gettext("Generate ULID"),
+        )
+
+
+class ClientIdAdminMixin:
+    """
+    Shows client_id with a button that generates a ULID, read only once the record exists
+    """
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "client_id":
+            kwargs["widget"] = ClientIdWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)  # type: ignore[reportAttributeAccessIssue]
+
+    def get_readonly_fields(self, request: HttpRequest, obj=None) -> list[str]:
+        readonly_fields = list(super().get_readonly_fields(request, obj))  # type: ignore[reportAttributeAccessIssue]
+        if obj is None:
+            return readonly_fields
+        # Clients match their records by client id, so it stays fixed once the record exists
+        return [*readonly_fields, "client_id"]
 
 
 class ContractTaskInline(UserResourceTabularInline):
     model = Task
     ordering = ("pk",)
     can_delete = False
+    # New tasks get a generated client id
+    readonly_fields = ("client_id",)
 
 
 @admin.register(Contract)
-class ContractAdmin(VersionAdmin, UserResourceAdmin):
+class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = (
         "project__name",
         "name",
@@ -50,7 +91,7 @@ class ContractAdmin(VersionAdmin, UserResourceAdmin):
 
 
 @admin.register(Task)
-class TaskAdmin(VersionAdmin, UserResourceAdmin):
+class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
     list_filter = (
         AutocompleteFilterFactory("Project", "contract__project"),
@@ -120,39 +161,16 @@ def flag_as_billable(modeladmin, request, queryset):
     )
 
 
-class ClientIdWidget(AdminTextInputWidget):
-    """
-    Text input with a button that fills it with a new ULID
-    """
-
-    class Media:
-        css = {"all": ("css/admin-client-id.css",)}
-        js = ("js/admin-client-id.js",)
-
-    @typing.override
-    def render(self, name, value, attrs=None, renderer=None):
-        html = super().render(name, value, attrs, renderer)
-        return format_html(
-            '<span class="client-id-widget">{}'
-            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
-            html,
-            (attrs or {}).get("id", ""),
-            gettext("Generate ULID"),
-        )
-
-
 class TimeEntryAdminForm(forms.ModelForm):
     def clean_client_id(self) -> str:
+        # Existing entries may hold client ids that aren't ULIDs, so the model field doesn't validate them
         client_id = self.cleaned_data["client_id"]
-        try:
-            ULID.from_str(client_id)
-        except ValueError as error:
-            raise forms.ValidationError(gettext("Must be a ULID.")) from error
+        validate_ulid(client_id)
         return client_id
 
 
 @admin.register(TimeEntry)
-class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
+class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
     form = TimeEntryAdminForm
     fields = (
         "user",
@@ -195,20 +213,6 @@ class TimeEntryAdmin(DjangoQLSearchMixin, VersionAdmin):
         "status",
     )
     actions = [flag_as_non_billable, flag_as_billable]
-
-    @typing.override
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == "client_id":
-            kwargs["widget"] = ClientIdWidget
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
-
-    @typing.override
-    def get_readonly_fields(self, request: HttpRequest, obj: TimeEntry | None = None):
-        readonly_fields = super().get_readonly_fields(request, obj)
-        if obj is None:
-            return readonly_fields
-        # Clients match their entries by client id, so it stays fixed once the entry exists
-        return (*readonly_fields, "client_id")
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:

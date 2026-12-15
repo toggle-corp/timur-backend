@@ -43,6 +43,7 @@ class ContractType(UserResourceTypeMixin):
     project_id: strawberry.ID
     total_estimated_hours: strawberry.auto
     is_archived: strawberry.auto
+    client_id: strawberry.ID
 
     name = string_field(Contract.name)
     description = string_field(Contract.description)
@@ -67,6 +68,7 @@ class TaskType(UserResourceTypeMixin):
     estimated_hours: strawberry.auto
     is_archived: strawberry.auto
     contract_id: strawberry.ID
+    client_id: strawberry.ID
 
     name = string_field(Task.name)
 
