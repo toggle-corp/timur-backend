@@ -51,8 +51,7 @@ class ArchivableChangeHandler(ChangeHandler):
             for values in values_pair
             if values is not None
         }
-        parent_model = self.model._meta.get_field(self.parent_field).related_model
-        assert parent_model is not None
+        parent_model = typing.cast("type[models.Model]", self.model._meta.get_field(self.parent_field).related_model)
         list(
             parent_model._default_manager.select_for_update(no_key=True)
             .filter(pk__in=parent_ids)
