@@ -45,7 +45,7 @@ Each kind has its own permission and token scope:
 Errors:
 
 - A plan mutation without the permission returns the GraphQL error "Only users who can manage all time entries can access this" (or "... manage tasks ...", "... manage contracts ...").
-- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks or contracts can access this" for a user with none of the permissions, and the kind's message for a user without the permission of the batch's kind. A time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
+- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks or contracts can access this" for a user with none of the permissions. On the user's own batch, they return the kind's message when the user no longer has the permission of the batch's kind, and `missing scope: <scope>` when the token lacks its write scope. Another user's batch returns `Batch not found.` before any of these checks, so a time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
 - `changeBatches` and `changeBatchItems` return "Only users who can manage all time entries, tasks or contracts can access this" for a user with none of the permissions.
 - A missing scope returns `missing scope: <scope>`. `applyChangeBatch` and `discardChangeBatch` with a token that has none of the write scopes return `missing scope: one of contract:write, task:write, time_entry:write`.
 
@@ -258,9 +258,8 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
 
 - `archive` on an archived record and `unarchive` on an active one are errors.
 - Archiving a contract doesn't archive its tasks. Archive them with a task batch.
-- Creating or unarchiving a contract in an archived project is rejected.
+- Creating a contract in an archived project, moving a contract to one, and unarchiving a contract whose project is archived are rejected.
 - Creating a task in an archived contract, moving a task to one, and unarchiving a task whose contract is archived are rejected.
-- Moving a contract to an archived project is allowed.
 - A task in an archived contract can still be updated and archived.
 - Time can still be logged to archived tasks.
 
@@ -334,11 +333,12 @@ mutation ApplyChangeBatch($id: ID!) {
 ```
 
 - Only the user who planned the batch can apply it, within 24 hours of planning (`expiresAt`).
-- Applying locks the changed records, compares each one with its stored `before` values and runs the validation again, archive rules included. All changes are then written in one transaction.
+- Applying locks the changed records, and for task and contract batches the contracts or projects they are in or move to. It then compares each record with its stored `before` values and runs the validation again, archive rules included. All changes are written in one transaction. A contract or project archived during the apply waits for it to finish, so no task or contract lands in an archived parent.
 - Tasks and contracts get `modifiedBy` set to the user who applies the batch, and created ones also get `createdBy`.
 - On success the batch is `APPLIED` and `createdTargets` maps the `clientId` of each created record to its new `id`.
 - On any mismatch or error, nothing is written, the batch is `FAILED`, and `errors` (also stored in `failure`) lists the reasons. A failed batch can't be applied again: read the records again and plan a new batch.
 - Two batches that create a task or contract with the same `clientId` at the same moment can't both succeed: the database rejects the second one, which then fails with the client id error.
+- When a concurrent transaction blocks the apply (a deadlock or a lock timeout), the batch is `FAILED` with an error of the batch itself.
 
 ### 5. Discard
 
@@ -364,7 +364,7 @@ Only the user who planned the batch can discard it, and only while it is `PLANNE
 | `APPLIED` | All changes written |
 | `DISCARDED` | Discarded by its planner |
 | `EXPIRED` | Not applied within 24 hours of planning |
-| `FAILED` | Apply found a changed record or an invalid item, and wrote nothing |
+| `FAILED` | Apply found a changed record or an invalid item, or a concurrent change blocked it, and wrote nothing |
 
 Every batch is kept, in every state. A planned batch past its 24 hours is stored as `EXPIRED` when someone tries to apply or discard it. Until then, the API already shows it as `EXPIRED` (the `state` field and the `states` filter).
 
@@ -409,14 +409,14 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |
 | `The task is not archived.` (or `contract`) | `unarchive` on an active record |
 | `The contract is archived.` (field `contract`) | A task created in or moved to an archived contract |
-| `The project is archived.` (field `project`) | A contract created in an archived project |
+| `The project is archived.` (field `project`) | A contract created in or moved to an archived project |
 | `The task's contract is archived. Unarchive the contract first.` | `unarchive` on a task in an archived contract |
 | `The contract's project is archived. Unarchive the project first.` | `unarchive` on a contract in an archived project |
 | `The time entry changed after the batch was planned.` (or `task`, `contract`) | Apply: the record no longer matches `before` |
 | `The time entry was deleted after the batch was planned.` (or `task`, `contract`) | Apply: the record is gone |
-| `Only the user who planned this batch can apply it.` (or `discard`) | Another user, superusers included. `result` is `null` |
 | `The batch is <state>. Only a planned batch can be applied.` (or `discarded`) | The batch is applied, discarded, expired or failed |
-| `Batch not found.` | Unknown batch id |
+| `The batch could not be applied because of a concurrent change. Plan a new batch.` | Apply: a deadlock or lock timeout with a concurrent transaction |
+| `Batch not found.` | Unknown batch id, or a batch planned by another user, superusers included. `result` is `null` |
 
 Field validation messages (unknown task, blank name, invalid duration) come from the same serializers as the other API inputs.
 
