@@ -127,6 +127,7 @@ TIME_ENTRY_DENIED = "Only users who can manage all time entries can access this"
 TASK_DENIED = "Only users who can manage tasks can access this"
 CONTRACT_DENIED = "Only users who can manage contracts can access this"
 CHANGE_BATCH_DENIED = "Only users who can manage all time entries, tasks or contracts can access this"
+BATCH_NOT_FOUND = [{"index": None, "field": "nonFieldErrors", "messages": ["Batch not found."]}]
 
 
 def new_client_id() -> str:
@@ -792,14 +793,6 @@ class TestChangeBatchPermissions(ChangeBatchTestCase):
             assert self.denied(query, {"id": self.gID(task_batch.pk)}) == {TASK_DENIED}
         assert self.apply(contract_batch.pk)["ok"] is True
 
-        # Managers of other kinds can't apply or discard, before the planner check
-        self.force_login(self.time_entry_manager)
-        for query in (APPLY, DISCARD):
-            assert self.denied(query, {"id": self.gID(task_batch.pk)}) == {TASK_DENIED}
-        self.force_login(self.task_manager)
-        for query in (APPLY, DISCARD):
-            assert self.denied(query, {"id": self.gID(contract_batch.pk)}) == {CONTRACT_DENIED}
-
         self.force_login(self.user)
         for query in (APPLY, DISCARD):
             assert self.denied(query, {"id": self.gID(task_batch.pk)}) == {CHANGE_BATCH_DENIED}
@@ -808,6 +801,26 @@ class TestChangeBatchPermissions(ChangeBatchTestCase):
         assert task_batch.state == State.PLANNED
         self.task.refresh_from_db()
         assert self.task.is_archived is False
+
+    def test_other_users_batch_is_not_found(self):
+        self.force_login(self.task_manager)
+        task_batch = self.planned(self.plan_task([{"archive": self.target(self.task)}]))
+        variables = {"id": self.gID(task_batch.pk)}
+
+        # Managers of other kinds get no permission error that reveals the batch
+        for user in (self.time_entry_manager, self.contract_manager):
+            self.force_login(user)
+            assert self.apply(task_batch.pk)["errors"] == BATCH_NOT_FOUND
+            assert self.discard(task_batch.pk)["errors"] == BATCH_NOT_FOUND
+        self.client.logout()
+        # And tokens without the kind's scope get no scope error
+        for query, name in ((APPLY, "applyChangeBatch"), (DISCARD, "discardChangeBatch")):
+            content = self.token_request(query, [S.CONTRACT_WRITE], variables, user=self.contract_manager)
+            assert "errors" not in content, content
+            assert content["data"]["private"][name]["errors"] == BATCH_NOT_FOUND
+
+        task_batch.refresh_from_db()
+        assert task_batch.state == State.PLANNED
 
     def test_token_plan_needs_the_kind_scope(self):
         for query, variables, user, scope, other_scope in (
