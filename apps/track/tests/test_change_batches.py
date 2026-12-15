@@ -451,6 +451,16 @@ class TestTaskBatch(ChangeBatchTestCase):
             ' ORDER BY "track_contract"."id" ASC FOR NO KEY UPDATE'
         ) in [query["sql"] for query in queries.captured_queries]
 
+    def test_apply_locks_the_tasks_in_id_order(self):
+        batch = self.planned(self.plan_task([{"archive": self.target(self.task_2)}, {"archive": self.target(self.task)}]))
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        assert any(
+            query["sql"].startswith('SELECT "track_task"."id"')
+            and query["sql"].endswith('ORDER BY "track_task"."id" ASC FOR UPDATE OF "track_task"')
+            for query in queries.captured_queries
+        ), [query["sql"] for query in queries.captured_queries]
+
     def test_client_id_rules(self):
         duplicate = new_client_id()
         response = self.plan_task(

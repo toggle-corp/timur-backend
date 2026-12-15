@@ -10,7 +10,7 @@ from apps.common.models import UserResource
 from apps.track.models import ChangeBatch
 from apps.user.models import User
 
-from .base import NON_FIELD, Action, BatchError, ChangeHandler, ItemInput
+from .base import NON_FIELD, Action, BatchError, ChangeHandler, ItemInput, in_bulk_by_pk
 
 
 class ArchivableChangeHandler(ChangeHandler):
@@ -37,7 +37,7 @@ class ArchivableChangeHandler(ChangeHandler):
         if lock:
             # `lock_for_apply` locks the parents
             queryset = queryset.select_for_update(of=("self",))
-        return queryset.in_bulk(target_ids)
+        return in_bulk_by_pk(queryset, target_ids)
 
     @typing.override
     def lock_for_apply(self, batch: ChangeBatch):
