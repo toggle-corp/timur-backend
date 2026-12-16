@@ -1,17 +1,30 @@
+directive @oneOf on INPUT_OBJECT
+
 input ApiTokenCreateInput {
   name: String!
   scopes: [ApiTokenScopeEnum!]!
   expiresAt: DateTime!
+  allowedNetworks: [ApiTokenNetworkEnum!]
+}
+
+enum ApiTokenNetworkEnum {
+  OFFICE
 }
 
 enum ApiTokenScopeEnum {
-  TIME_ENTRY_READ
-  TIME_ENTRY_WRITE
+  MY_TIME_ENTRY_READ
+  MY_TIME_ENTRY_WRITE
   JOURNAL_READ
   JOURNAL_WRITE
   PROJECT_READ
+  TASK_WRITE
+  CONTRACT_WRITE
   USER_READ
   EVENT_READ
+  TIME_ENTRY_READ
+  TIME_ENTRY_WRITE
+  CHANGE_AUDIT_READ
+  LEAVE_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -29,6 +42,7 @@ type ApiTokenType {
   revokedAt: DateTime
   name: String!
   scopes: [ApiTokenScopeEnum!]!
+  allowedNetworks: [ApiTokenNetworkEnum!]!
   status: ApiTokenStatusEnum!
 }
 
@@ -43,10 +57,21 @@ type AppEnumCollection {
   UserDepartment: [AppEnumCollectionUserDepartment!]!
   TimeEntryType: [AppEnumCollectionTimeEntryType!]!
   TimeEntryStatus: [AppEnumCollectionTimeEntryStatus!]!
+  ChangeBatchKind: [AppEnumCollectionChangeBatchKind!]!
+  ChangeBatchState: [AppEnumCollectionChangeBatchState!]!
+  ChangeBatchAuthMethod: [AppEnumCollectionChangeBatchAuthMethod!]!
+  ChangeBatchAppliedAuthMethod: [AppEnumCollectionChangeBatchAppliedAuthMethod!]!
+  ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
   ApiTokenStatus: [AppEnumCollectionApiTokenStatus!]!
+  ApiTokenAllowedNetworks: [AppEnumCollectionApiTokenAllowedNetworks!]!
+}
+
+type AppEnumCollectionApiTokenAllowedNetworks {
+  key: ApiTokenNetworkEnum!
+  label: String!
 }
 
 type AppEnumCollectionApiTokenScopes {
@@ -61,6 +86,31 @@ type AppEnumCollectionApiTokenScopes {
 
 type AppEnumCollectionApiTokenStatus {
   key: ApiTokenStatusEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchAppliedAuthMethod {
+  key: ChangeBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchAuthMethod {
+  key: ChangeBatchAuthMethodEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchItemAction {
+  key: ChangeBatchItemActionEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchKind {
+  key: ChangeBatchKindEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchState {
+  key: ChangeBatchStateEnum!
   label: String!
 }
 
@@ -107,6 +157,208 @@ input BoolBaseFilterLookup {
   inList: [Boolean!]
 }
 
+enum ChangeBatchAuthMethodEnum {
+  SESSION
+  API_TOKEN
+}
+
+type ChangeBatchCreatedTargetType {
+  clientId: String!
+  id: ID!
+}
+
+type ChangeBatchErrorType {
+  """Position of the item in the batch. Empty for batch errors."""
+  index: Int
+  field: String!
+  messages: [String!]!
+}
+
+input ChangeBatchFilter {
+  id: IDBaseFilterLookup
+  createdAt: DatetimeDatetimeFilterLookup
+  AND: ChangeBatchFilter
+  OR: ChangeBatchFilter
+  NOT: ChangeBatchFilter
+  DISTINCT: Boolean
+  kind: ChangeBatchKindEnum
+  actors: [ID!]
+
+  """Owners of the changed time entries"""
+  affectedUsers: [ID!]
+  states: [ChangeBatchStateEnum!]
+}
+
+enum ChangeBatchItemActionEnum {
+  CREATE
+  UPDATE
+  DELETE
+  ARCHIVE
+  UNARCHIVE
+}
+
+input ChangeBatchItemFilter {
+  AND: ChangeBatchItemFilter
+  OR: ChangeBatchItemFilter
+  NOT: ChangeBatchItemFilter
+  DISTINCT: Boolean
+  batch: ID
+
+  """Kind of the item's batch"""
+  kind: ChangeBatchKindEnum
+
+  """Owner of the time entry"""
+  user: ID
+  action: ChangeBatchItemActionEnum
+
+  """Id of the changed record. Combine with kind."""
+  targetId: ID
+}
+
+input ChangeBatchItemOrder {
+  id: Ordering
+}
+
+type ChangeBatchItemType {
+  id: ID!
+  batchId: ID!
+  index: Int!
+
+  """
+  Id of the changed record. Empty for a create until the batch is applied.
+  """
+  targetId: ID
+
+  """Owner of the time entry. Empty for other kinds."""
+  userId: ID
+  before: GenericScalar
+  after: GenericScalar
+  action: ChangeBatchItemActionEnum!
+  actionDisplay: String!
+
+  """Owner of the time entry. Empty for other kinds."""
+  user: UserType
+}
+
+type ChangeBatchItemTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [ChangeBatchItemType!]!
+}
+
+enum ChangeBatchKindEnum {
+  TIME_ENTRY
+  TASK
+  CONTRACT
+}
+
+type ChangeBatchMutationResponseType {
+  ok: Boolean!
+  errors: [ChangeBatchErrorType!]!
+  result: ChangeBatchWithItemsType
+}
+
+input ChangeBatchOrder {
+  id: Ordering
+  createdAt: Ordering
+}
+
+enum ChangeBatchStateEnum {
+  PLANNED
+  APPLIED
+  DISCARDED
+  EXPIRED
+  FAILED
+}
+
+"""The record that an archive or unarchive item changes"""
+input ChangeBatchTargetInput {
+  id: ID!
+}
+
+type ChangeBatchType {
+  id: ID!
+  actorId: ID!
+  apiTokenId: ID
+  ipAddress: String
+  appliedApiTokenId: ID
+  appliedIp: String
+  createdAt: DateTime!
+  appliedAt: DateTime
+  kind: ChangeBatchKindEnum!
+  kindDisplay: String!
+  authMethod: ChangeBatchAuthMethodEnum!
+  authMethodDisplay: String!
+  appliedAuthMethod: ChangeBatchAuthMethodEnum
+  appliedAuthMethodDisplay: String
+  apiTokenName: String
+  appliedApiTokenName: String
+  reason: String!
+  clientLabel: String
+
+  """A planned batch past its expiry is shown as EXPIRED"""
+  state: ChangeBatchStateEnum!
+  expiresAt: DateTime!
+
+  """Errors that failed the apply"""
+  failure: [ChangeBatchErrorType!]
+
+  """User who planned the batch"""
+  actor: UserType!
+
+  """Number of items in the batch"""
+  itemCount: Int!
+}
+
+type ChangeBatchTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [ChangeBatchType!]!
+}
+
+"""A batch with all its items, returned by the batch mutations"""
+type ChangeBatchWithItemsType {
+  id: ID!
+  actorId: ID!
+  apiTokenId: ID
+  ipAddress: String
+  appliedApiTokenId: ID
+  appliedIp: String
+  createdAt: DateTime!
+  appliedAt: DateTime
+  kind: ChangeBatchKindEnum!
+  kindDisplay: String!
+  authMethod: ChangeBatchAuthMethodEnum!
+  authMethodDisplay: String!
+  appliedAuthMethod: ChangeBatchAuthMethodEnum
+  appliedAuthMethodDisplay: String
+  apiTokenName: String
+  appliedApiTokenName: String
+  reason: String!
+  clientLabel: String
+
+  """A planned batch past its expiry is shown as EXPIRED"""
+  state: ChangeBatchStateEnum!
+  expiresAt: DateTime!
+
+  """Errors that failed the apply"""
+  failure: [ChangeBatchErrorType!]
+
+  """User who planned the batch"""
+  actor: UserType!
+
+  """Number of items in the batch"""
+  itemCount: Int!
+
+  """All items of the batch (at most 1000)"""
+  items: [ChangeBatchItemType!]!
+
+  """Ids of the records created by an applied batch, by client id"""
+  createdTargets: [ChangeBatchCreatedTargetType!]!
+}
+
 input ClientFilter {
   id: IDBaseFilterLookup
   name: StrFilterLookup
@@ -141,6 +393,40 @@ type ClientTypeCountList {
   items: [ClientType!]!
 }
 
+input ContractBatchCreateInput {
+  name: String!
+  project: ID!
+  clientId: ID!
+  description: String
+  totalEstimatedHours: Float
+}
+
+"""One change. Set exactly one of create, update, archive or unarchive."""
+input ContractBatchItemInput @oneOf {
+  create: ContractBatchCreateInput
+  update: ContractBatchUpdateInput
+  archive: ChangeBatchTargetInput
+  unarchive: ChangeBatchTargetInput
+}
+
+input ContractBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [ContractBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input ContractBatchUpdateInput {
+  id: ID!
+  name: String
+  project: ID
+  description: String
+  totalEstimatedHours: Float
+}
+
 input ContractFilter {
   id: IDBaseFilterLookup
   projectId: IDBaseFilterLookup
@@ -166,6 +452,7 @@ type ContractType implements UserResourceTypeMixin {
   projectId: ID!
   totalEstimatedHours: Float
   isArchived: Boolean!
+  clientId: ID!
   name: String!
   description: String
   project: ProjectType!
@@ -334,6 +621,52 @@ input DateRangeLookup {
 """Date with time (isoformat)"""
 scalar DateTime
 
+input DatetimeDatetimeFilterLookup {
+  """Exact match. Filter will be skipped on `null` value"""
+  exact: DateTime
+
+  """Assignment test. Filter will be skipped on `null` value"""
+  isNull: Boolean
+
+  """
+  Exact match of items in a given list. Filter will be skipped on `null` value
+  """
+  inList: [DateTime!]
+
+  """Greater than. Filter will be skipped on `null` value"""
+  gt: DateTime
+
+  """Greater than or equal to. Filter will be skipped on `null` value"""
+  gte: DateTime
+
+  """Less than. Filter will be skipped on `null` value"""
+  lt: DateTime
+
+  """Less than or equal to. Filter will be skipped on `null` value"""
+  lte: DateTime
+
+  """Inclusive range test (between)"""
+  range: DatetimeRangeLookup
+  year: IntComparisonFilterLookup
+  month: IntComparisonFilterLookup
+  day: IntComparisonFilterLookup
+  weekDay: IntComparisonFilterLookup
+  isoWeekDay: IntComparisonFilterLookup
+  week: IntComparisonFilterLookup
+  isoYear: IntComparisonFilterLookup
+  quarter: IntComparisonFilterLookup
+  hour: IntComparisonFilterLookup
+  minute: IntComparisonFilterLookup
+  second: IntComparisonFilterLookup
+  date: IntComparisonFilterLookup
+  time: IntComparisonFilterLookup
+}
+
+input DatetimeRangeLookup {
+  start: DateTime = null
+  end: DateTime = null
+}
+
 input DeadlineFilter {
   id: IDBaseFilterLookup
   endDate: DateDateFilterLookup
@@ -421,6 +754,11 @@ enum EventTypeEnum {
   RETREAT
   MISC
 }
+
+"""
+The GenericScalar scalar type represents a generic GraphQL scalar value that could be: List or Object.
+"""
+scalar GenericScalar
 
 input IDBaseFilterLookup {
   """Exact match. Filter will be skipped on `null` value"""
@@ -538,6 +876,27 @@ type PrivateMutation {
   updateTimeEntry(id: ID!, data: TimeEntryUpdateInput!): TimeEntryTypeMutationResponseType!
   bulkTimeEntry(items: [TimeEntryBulkCreateInput!] = [], deleteIds: [ID!] = []): TimeEntryTypeBulkMutationResponseType!
   cudTimeEntry(createItems: [TimeEntryBulkCreateInput!] = [], updateItems: [TimeEntryBulkUpdateInput!] = [], deleteIds: [ID!] = []): TimeEntryTypeCudMutationResponseType!
+
+  """
+  Validate changes to the time entries of any user and store them as a planned batch
+  """
+  planTimeEntryBatch(data: TimeEntryBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """Validate changes to tasks and store them as a planned batch"""
+  planTaskBatch(data: TaskBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """Validate changes to contracts and store them as a planned batch"""
+  planContractBatch(data: ContractBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """
+  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind.
+  """
+  applyChangeBatch(id: ID!): ChangeBatchMutationResponseType!
+
+  """
+  Discard a planned batch. Only the user who planned it can discard it. Needs the permission and, for tokens, the write scope of the batch's kind.
+  """
+  discardChangeBatch(id: ID!): ChangeBatchMutationResponseType!
   updateJournal(date: Date!, data: JournalUpdateInput!): JournalTypeMutationResponseType!
   createApiToken(data: ApiTokenCreateInput!): CreatedApiTokenTypeMutationResponseType!
   revokeApiToken(id: ID!): ApiTokenTypeMutationResponseType!
@@ -558,8 +917,35 @@ type PrivateQuery {
   contracts(filters: ContractFilter, order: ContractOrder, pagination: OffsetPaginationInput): ContractTypeCountList!
   tasks(filters: TaskFilter, order: TaskOrder, pagination: OffsetPaginationInput): TaskTypeCountList!
 
-  """Time entries of all users. Superusers only."""
+  """
+  Time entries of all users. Superusers and users who can manage all time entries only. Returns at most 1000 entries per page.
+  """
   timeEntries(filters: TimeEntryFilter, order: TimeEntryOrder, pagination: OffsetPaginationInput): TimeEntryTypeCountList!
+
+  """
+  Change batches of all users, of the kinds the user can manage. Superusers see every kind. Only users who can manage at least one kind.
+  """
+  changeBatches(filters: ChangeBatchFilter, order: ChangeBatchOrder, pagination: OffsetPaginationInput): ChangeBatchTypeCountList!
+
+  """
+  Items of the change batches of all users, of the kinds the user can manage. Superusers see every kind. Only users who can manage at least one kind.
+  """
+  changeBatchItems(filters: ChangeBatchItemFilter, order: ChangeBatchItemOrder, pagination: OffsetPaginationInput): ChangeBatchItemTypeCountList!
+
+  """
+  Sums of the time entries of all users, grouped by up to 4 dimensions. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 731 days. Returns at most 5000 rows per page (1000 without pagination).
+  """
+  timeEntryAggregates(
+    dateGte: Date!
+    dateLte: Date!
+    groupBy: [TimeEntryAggregateGroupByEnum!]!
+    filters: TimeEntryFilter = null
+    having: TimeEntryAggregateHavingInput = null
+
+    """Applied in order, then the group keys ascending"""
+    order: [TimeEntryAggregateOrderInput!] = null
+    pagination: OffsetPaginationInput = null
+  ): TimeEntryAggregateListType!
 
   """Return all UnArchived contracts"""
   allActiveContracts: [ContractType!]!
@@ -568,9 +954,6 @@ type PrivateQuery {
   allActiveTasks: [TaskType!]!
   myTimeEntries(date: Date!): [TimeEntryType!]!
 
-  """Time entries of all users. Superusers only."""
-  allTimeEntries(filters: TimeEntryFilter!): [TimeEntryType!]!
-
   """
   Return total minutes and target minutes per day for the user within the given date range (at most 366 days).
   """
@@ -578,6 +961,18 @@ type PrivateQuery {
   contract(pk: ID!): ContractType
   task(pk: ID!): TaskType
   journal(date: Date!): JournalType
+
+  """
+  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 366 days.
+  """
+  userAvailabilities(
+    dateGte: Date!
+    dateLte: Date!
+    users: [ID!] = null
+
+    """Only days with leave"""
+    leaveOnly: Boolean! = false
+  ): [UserAvailabilityType!]!
   events(filters: EventFilter, order: EventOrder, pagination: OffsetPaginationInput): EventTypeCountList!
   relativeEvents: [EventType!]!
 
@@ -702,6 +1097,38 @@ input StrFilterLookup {
   iRegex: String
 }
 
+input TaskBatchCreateInput {
+  name: String!
+  contract: ID!
+  clientId: ID!
+  estimatedHours: Float
+}
+
+"""One change. Set exactly one of create, update, archive or unarchive."""
+input TaskBatchItemInput @oneOf {
+  create: TaskBatchCreateInput
+  update: TaskBatchUpdateInput
+  archive: ChangeBatchTargetInput
+  unarchive: ChangeBatchTargetInput
+}
+
+input TaskBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [TaskBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input TaskBatchUpdateInput {
+  id: ID!
+  name: String
+  contract: ID
+  estimatedHours: Float
+}
+
 input TaskFilter {
   id: IDBaseFilterLookup
   contractId: IDBaseFilterLookup
@@ -728,6 +1155,7 @@ type TaskType implements UserResourceTypeMixin {
   estimatedHours: Float
   isArchived: Boolean!
   contractId: ID!
+  clientId: ID!
   name: String!
   contract: ContractType!
 }
@@ -744,6 +1172,176 @@ scalar Time
 
 """The `TimeDuration` scalar type represents Duration values in minutes"""
 scalar TimeDuration
+
+enum TimeEntryAggregateGroupByEnum {
+  USER
+
+  """Department of the user"""
+  DEPARTMENT
+
+  """Project of the task's contract"""
+  PROJECT
+
+  """Contract of the task"""
+  CONTRACT
+  TASK
+
+  """Client of the project"""
+  CLIENT
+  DATE
+
+  """Monday of the ISO week"""
+  WEEK
+
+  """First day of the month"""
+  MONTH
+  YEAR
+
+  """ISO weekday: 1 (Monday) to 7 (Sunday)"""
+  WEEKDAY
+  TYPE
+  STATUS
+  IS_BILLABLE
+}
+
+"""
+Conditions on the totals of each group. Groups that fail any are left out.
+"""
+input TimeEntryAggregateHavingInput {
+  totalMinutesGt: Int
+  totalMinutesLt: Int
+  entryCountGt: Int
+}
+
+type TimeEntryAggregateListType {
+  limit: Int!
+  offset: Int!
+
+  """Number of groups, across all pages"""
+  totalRows: Int!
+  rows: [TimeEntryAggregateRowType!]!
+
+  """
+  Sums of every entry that matches the date range and filters, before having. No group keys.
+  """
+  totals: TimeEntryAggregateRowType!
+}
+
+enum TimeEntryAggregateOrderFieldEnum {
+  """Group keys, in groupBy order"""
+  KEYS
+  ENTRY_COUNT
+  TOTAL_MINUTES
+  ADJUSTED_MINUTES
+  BILLABLE_MINUTES
+  USER_COUNT
+  PROJECT_COUNT
+  DAY_COUNT
+}
+
+input TimeEntryAggregateOrderInput {
+  field: TimeEntryAggregateOrderFieldEnum!
+  direction: Ordering! = ASC
+}
+
+"""
+Sums of a group of time entries. Group keys are empty when their dimension is not in groupBy.
+"""
+type TimeEntryAggregateRowType {
+  userId: ID
+  department: UserDepartmentTypeEnum
+  projectId: ID
+  contractId: ID
+  taskId: ID
+  clientId: ID
+  date: Date
+
+  """Monday of the ISO week"""
+  week: Date
+
+  """First day of the month"""
+  month: Date
+  year: Int
+
+  """ISO weekday: 1 (Monday) to 7 (Sunday)"""
+  weekday: Int
+  type: TimeEntryTypeEnum
+  status: TimeEntryStatusEnum
+  isBillable: Boolean
+  entryCount: Int!
+
+  """Sum of duration. Empty durations count as 0."""
+  totalMinutes: Int!
+
+  """Sum of duration + duration adjustment"""
+  adjustedMinutes: Int!
+
+  """Sum of duration + duration adjustment of billable entries"""
+  billableMinutes: Int!
+
+  """Entries with an empty or zero duration"""
+  emptyDurationCount: Int!
+
+  """Distinct users"""
+  userCount: Int!
+
+  """Distinct projects"""
+  projectCount: Int!
+
+  """Distinct dates"""
+  dayCount: Int!
+  firstDate: Date
+  lastDate: Date
+  user: UserType
+  project: ProjectType
+  contract: ContractType
+  task: TaskType
+  client: ClientType
+}
+
+input TimeEntryBatchCreateInput {
+  user: ID!
+  task: ID!
+  date: Date!
+  status: TimeEntryStatusEnum!
+  clientId: ID!
+  type: TimeEntryTypeEnum
+  description: String
+  duration: TimeDuration
+  startTime: Time
+}
+
+input TimeEntryBatchDeleteInput {
+  id: ID!
+}
+
+"""One change. Set exactly one of create, update or delete."""
+input TimeEntryBatchItemInput @oneOf {
+  create: TimeEntryBatchCreateInput
+  update: TimeEntryBatchUpdateInput
+  delete: TimeEntryBatchDeleteInput
+}
+
+input TimeEntryBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [TimeEntryBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input TimeEntryBatchUpdateInput {
+  id: ID!
+  task: ID
+  date: Date
+  type: TimeEntryTypeEnum
+  description: String
+  status: TimeEntryStatusEnum
+  duration: TimeDuration
+  startTime: Time
+}
 
 input TimeEntryBulkCreateInput {
   task: ID!
@@ -789,6 +1387,8 @@ input TimeEntryFilter {
   id: IDBaseFilterLookup
   task: DjangoModelFilterInput
   date: DateDateFilterLookup
+  duration: IntComparisonFilterLookup
+  description: StrFilterLookup
   AND: TimeEntryFilter
   OR: TimeEntryFilter
   NOT: TimeEntryFilter
@@ -800,6 +1400,19 @@ input TimeEntryFilter {
   statuses: [TimeEntryStatusEnum!]
   project: ID
   contract: ID
+  projects: [ID!]
+  contracts: [ID!]
+  tasks: [ID!]
+
+  """Departments of the entries' users. Tokens need user:read."""
+  departments: [UserDepartmentTypeEnum!]
+
+  """Clients of the entries' projects. Tokens need project:read."""
+  clients: [ID!]
+
+  """ISO weekdays of the entries' dates: 1 (Monday) to 7 (Sunday)"""
+  weekdays: [Int!]
+  isBillable: Boolean
 }
 
 input TimeEntryOrder {
@@ -883,6 +1496,15 @@ input TimeEntryUpdateInput {
   duration: TimeDuration
   startTime: Time
   clientId: ID
+}
+
+"""Leave and work from home of a user on a day"""
+type UserAvailabilityType {
+  userId: ID!
+  date: Date!
+  leaveType: JournalLeaveTypeEnum
+  wfhType: JournalWorkFromHomeTypeEnum
+  user: UserType!
 }
 
 interface UserBaseType {

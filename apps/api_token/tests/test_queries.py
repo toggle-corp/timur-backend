@@ -71,24 +71,53 @@ class TestMyApiTokens(TestCase):
         items = self.query_check(self.Query.SCOPE_ENUM)["data"]["enums"]["ApiTokenScopes"]
         keys = [item["key"] for item in items]
         assert keys == [
-            "TIME_ENTRY_READ",
-            "TIME_ENTRY_WRITE",
+            "MY_TIME_ENTRY_READ",
+            "MY_TIME_ENTRY_WRITE",
             "JOURNAL_READ",
             "JOURNAL_WRITE",
             "PROJECT_READ",
+            "TASK_WRITE",
+            "CONTRACT_WRITE",
             "USER_READ",
             "EVENT_READ",
+            "TIME_ENTRY_READ",
+            "TIME_ENTRY_WRITE",
+            "CHANGE_AUDIT_READ",
+            "LEAVE_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
         resources = {item["key"]: (item["resource"], item["action"], item["resourceLabel"]) for item in items}
         assert resources == {
-            "TIME_ENTRY_READ": ("time_entry", "read", "Time entries"),
-            "TIME_ENTRY_WRITE": ("time_entry", "write", "Time entries"),
+            "MY_TIME_ENTRY_READ": ("my_time_entry", "read", "Your time entries"),
+            "MY_TIME_ENTRY_WRITE": ("my_time_entry", "write", "Your time entries"),
             "JOURNAL_READ": ("journal", "read", "Journal (incl. leave & WFH)"),
             "JOURNAL_WRITE": ("journal", "write", "Journal (incl. leave & WFH)"),
             "PROJECT_READ": ("project", "read", "Projects"),
+            "TASK_WRITE": ("task", "write", "Tasks"),
+            "CONTRACT_WRITE": ("contract", "write", "Contracts"),
             "USER_READ": ("user", "read", "Users"),
             "EVENT_READ": ("event", "read", "Events"),
+            "TIME_ENTRY_READ": ("time_entry", "read", "All users' time entries"),
+            "TIME_ENTRY_WRITE": ("time_entry", "write", "All users' time entries"),
+            "CHANGE_AUDIT_READ": ("change_audit", "read", "Change audit"),
+            "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
+        }
+
+    def test_network_enum(self):
+        content = self.query_check("query { enums { ApiTokenAllowedNetworks { key label } } }")
+        assert content["data"]["enums"]["ApiTokenAllowedNetworks"] == [{"key": "OFFICE", "label": "Office network"}]
+
+    def test_lists_allowed_networks(self):
+        user = UserFactory.create()
+        office = ApiTokenFactory.create(user=user, allowed_networks=["office"])
+        anywhere = ApiTokenFactory.create(user=user, allowed_networks=[])
+        self.force_login(user)
+        tokens = self.query_check("query { private { myApiTokens { id allowedNetworks } } }")["data"]["private"][
+            "myApiTokens"
+        ]
+        assert {token["id"]: token["allowedNetworks"] for token in tokens} == {
+            self.gID(office.pk): ["OFFICE"],
+            self.gID(anywhere.pk): [],
         }
 
     def test_other_enums_have_no_extra_fields(self):

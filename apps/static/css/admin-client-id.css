@@ -1,0 +1,9 @@
+.client-id-widget {
+    display: inline-flex;
+    align-items: stretch;
+    gap: 8px;
+}
+.client-id-widget .button {
+    margin: 0;
+    padding: 0 12px;
+}

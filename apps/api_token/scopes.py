@@ -43,16 +43,23 @@ if typing.TYPE_CHECKING:
 
 class ApiTokenScope(models.TextChoices):
     """
-    Per-resource scopes. A write scope also grants read access to the same resource.
+    Per-resource scopes. A write scope also grants read access to the same resource. Other implied scopes are in
+    `EXTRA_IMPLIED_SCOPES`.
     """
 
-    TIME_ENTRY_READ = "time_entry:read", _("Time entries: read")
-    TIME_ENTRY_WRITE = "time_entry:write", _("Time entries: write")
+    MY_TIME_ENTRY_READ = "my_time_entry:read", _("Your time entries: read")
+    MY_TIME_ENTRY_WRITE = "my_time_entry:write", _("Your time entries: write")
     JOURNAL_READ = "journal:read", _("Journal: read")
     JOURNAL_WRITE = "journal:write", _("Journal: write")
     PROJECT_READ = "project:read", _("Projects: read")
+    TASK_WRITE = "task:write", _("Tasks: write")
+    CONTRACT_WRITE = "contract:write", _("Contracts: write")
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
+    TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
+    TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
+    CHANGE_AUDIT_READ = "change_audit:read", _("Change audit: read")
+    LEAVE_READ = "leave:read", _("All users' leave and work from home: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -80,41 +87,107 @@ class ApiTokenScope(models.TextChoices):
 
 
 API_TOKEN_SCOPE_DESCRIPTIONS = {
-    ApiTokenScope.TIME_ENTRY_READ: _("Read your time entries. Daily time summaries also need Journal: read."),
-    ApiTokenScope.TIME_ENTRY_WRITE: _("Create, update and delete your time entries."),
+    ApiTokenScope.MY_TIME_ENTRY_READ: _("Read your time entries. Daily time summaries also need Journal: read."),
+    ApiTokenScope.MY_TIME_ENTRY_WRITE: _("Create, update and delete your time entries."),
     ApiTokenScope.JOURNAL_READ: _(
         "Read your journal, leave and work-from-home entries. With Users: read, also today's leave and"
         " work-from-home status of every user.",
     ),
     ApiTokenScope.JOURNAL_WRITE: _("Update your journal text, leave and work-from-home entries."),
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
+    ApiTokenScope.TASK_WRITE: _(
+        "Plan, apply and discard bulk changes to tasks. Includes Projects: read. Only works for users with the"
+        " permission to manage tasks.",
+    ),
+    ApiTokenScope.CONTRACT_WRITE: _(
+        "Plan, apply and discard bulk changes to contracts. Includes Projects: read. Only works for users with the"
+        " permission to manage contracts.",
+    ),
     ApiTokenScope.USER_READ: _("Read the profiles of all users."),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
+    ApiTokenScope.TIME_ENTRY_READ: _(
+        "Read the time entries of every user. Includes Your time entries: read. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
+    ApiTokenScope.TIME_ENTRY_WRITE: _(
+        "Plan, apply and discard bulk changes to the time entries of every user. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
+    ApiTokenScope.CHANGE_AUDIT_READ: _(
+        "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
+        " (time entries, tasks, contracts).",
+    ),
+    ApiTokenScope.LEAVE_READ: _(
+        "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
+        " permission to manage all time entries.",
+    ),
 }
 
 
 # resource: (label, description)
 API_TOKEN_RESOURCES = {
-    "time_entry": (_("Time entries"), _("Your time entries and daily time summaries (with Journal: read).")),
+    "my_time_entry": (_("Your time entries"), _("Your time entries and daily time summaries (with Journal: read).")),
     "journal": (
         _("Journal (incl. leave & WFH)"),
         _("Your journal text, leave and work-from-home entries, and today's leave and work-from-home status of every user."),
     ),
     "project": (_("Projects"), _("All clients, contractors, projects, contracts, tasks and deadlines.")),
+    "task": (_("Tasks"), _("Bulk changes to tasks. Only for users with the permission to manage tasks.")),
+    "contract": (
+        _("Contracts"),
+        _("Bulk changes to contracts. Only for users with the permission to manage contracts."),
+    ),
     "user": (_("Users"), _("Profiles of all users.")),
     "event": (_("Events"), _("Events and holidays.")),
+    "time_entry": (
+        _("All users' time entries"),
+        _(
+            "Time entries of every user, and bulk changes to them. Only for users with the permission to manage all"
+            " time entries.",
+        ),
+    ),
+    "change_audit": (
+        _("Change audit"),
+        _("Record of bulk changes, for the kinds of records the token's user can manage."),
+    ),
+    "leave": (
+        _("All users' leave & WFH"),
+        _(
+            "Leave and work-from-home days of every user. Only for users with the permission to manage all time entries.",
+        ),
+    ),
 }
+
+
+# Scopes implied by a scope, besides `x:read` for every `x:write`
+EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
+    # `timeEntries` returns `TimeEntryType`, which is tagged `my_time_entry:read`
+    ApiTokenScope.TIME_ENTRY_READ.value: frozenset({ApiTokenScope.MY_TIME_ENTRY_READ.value}),
+    # Planning task and contract batches needs the ids of contracts and projects
+    ApiTokenScope.TASK_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
+    ApiTokenScope.CONTRACT_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
+}
+
+
+def _directly_implied_scopes(scope: str) -> set[str]:
+    implied = set(EXTRA_IMPLIED_SCOPES.get(scope, ()))
+    resource, _sep, action = scope.partition(":")
+    if action == "write" and f"{resource}:read" in ApiTokenScope.values:
+        implied.add(f"{resource}:read")
+    return implied
 
 
 def with_implied_scopes(scopes: typing.Iterable[str]) -> set[str]:
     """
-    Add `x:read` for every `x:write`.
+    Add the implied scopes, transitively: `x:read` for every `x:write`, and `EXTRA_IMPLIED_SCOPES`.
     """
-    result = set(scopes)
-    for scope in scopes:
-        resource, _sep, action = scope.partition(":")
-        if action == "write" and f"{resource}:read" in ApiTokenScope.values:
-            result.add(f"{resource}:read")
+    result = {str(scope) for scope in scopes}
+    pending = list(result)
+    while pending:
+        for implied in _directly_implied_scopes(pending.pop()):
+            if implied not in result:
+                result.add(implied)
+                pending.append(implied)
     return result
 
 
@@ -240,6 +313,49 @@ def is_scope_denial(error: GraphQLError) -> bool:
     return (error.extensions or {}).get("code") in SCOPE_DENIAL_CODES
 
 
+def missing_scope_error(missing: list[str]) -> GraphQLError:
+    return GraphQLError(
+        f"missing scope: {', '.join(missing)}",
+        extensions={"code": "missing_scope", "scopes": missing},
+    )
+
+
+def check_token_scopes(info, *scopes: ApiTokenScope) -> None:
+    """
+    Raise the missing scope error when a token request lacks one of `scopes`. Session requests pass.
+    For arguments that expose another resource's data, which the field and type tags can't cover.
+    """
+    request = getattr(info.context, "request", None)
+    token = getattr(request, "api_token", None)
+    if token is None:
+        return
+    token_scopes = with_implied_scopes(token.scopes)
+    missing = sorted({scope.value for scope in scopes if scope.value not in token_scopes})
+    if missing:
+        raise missing_scope_error(missing)
+
+
+def check_token_any_scope(info, *scopes: ApiTokenScope) -> None:
+    """
+    Raise the missing scope error when a token request has none of `scopes`. Session requests pass.
+    For fields whose scope depends on the object they act on, checked again once the object is known.
+    """
+    request = getattr(info.context, "request", None)
+    token = getattr(request, "api_token", None)
+    if token is None:
+        return
+    token_scopes = with_implied_scopes(token.scopes)
+    if any(scope.value in token_scopes for scope in scopes):
+        return
+    values = sorted(scope.value for scope in scopes)
+    if len(values) == 1:
+        raise missing_scope_error(values)
+    raise GraphQLError(
+        f"missing scope: one of {', '.join(values)}",
+        extensions={"code": "missing_scope", "scopes": values},
+    )
+
+
 class ApiTokenScopeExtension(SchemaExtension):
     """
     Checks the scopes of API token requests for every resolved field. Session requests pass through.
@@ -258,8 +374,5 @@ class ApiTokenScopeExtension(SchemaExtension):
         token_scopes = with_implied_scopes(token.scopes)
         missing = sorted(scope.value for scope in requirement if scope.value not in token_scopes)
         if missing:
-            raise GraphQLError(
-                f"missing scope: {', '.join(missing)}",
-                extensions={"code": "missing_scope", "scopes": missing},
-            )
+            raise missing_scope_error(missing)
         return _next(root, info, *args, **kwargs)
