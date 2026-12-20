@@ -3,6 +3,7 @@ from collections import defaultdict
 
 from asgiref.sync import sync_to_async
 from django.db import models
+from django.db.models.functions import Coalesce
 from django.utils.functional import cached_property
 from strawberry.dataloader import DataLoader
 
@@ -28,7 +29,7 @@ def load_total_tasks_estimated_hours_by_contract(keys: list[int]) -> list[float]
         .order_by()
         .values("contract")
         .annotate(
-            total_estimated_hours=models.Sum("estimated_hours"),
+            total_estimated_hours=Coalesce(models.Sum("estimated_hours"), 0.0, output_field=models.FloatField()),
         )
     )
     _map = {

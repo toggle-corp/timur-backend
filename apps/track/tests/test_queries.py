@@ -157,6 +157,22 @@ class TestEntryQuery(TestCase):
             for contract in self.active_contracts[::-1]
         ]
 
+    def test_active_contracts_tasks_without_estimates(self):
+        no_estimate_contract = ContractFactory.create(project=self.project, **self.ur_kwargs)
+        TaskFactory.create_batch(2, contract=no_estimate_contract, estimated_hours=None, **self.ur_kwargs)
+        mixed_contract = ContractFactory.create(project=self.project, **self.ur_kwargs)
+        TaskFactory.create(contract=mixed_contract, estimated_hours=None, **self.ur_kwargs)
+        TaskFactory.create(contract=mixed_contract, estimated_hours=7.5, **self.ur_kwargs)
+
+        self.force_login(self.user)
+        content = self.query_check(self.Query.ALL_ACTIVE_CONTRACTS)
+        totals = {
+            contract["id"]: contract["totalTasksEstimatedHours"]
+            for contract in content["data"]["private"]["allActiveContracts"]
+        }
+        assert totals[self.gID(no_estimate_contract.pk)] == 0
+        assert totals[self.gID(mixed_contract.pk)] == 7.5
+
     def test_active_tasks(self):
         # Without authentication -----
         content = self.query_check(
