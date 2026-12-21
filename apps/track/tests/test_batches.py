@@ -14,7 +14,7 @@ from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.change_batches.time_entry import time_entry_handler
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import ChangeBatch, ChangeBatchItem, TimeEntry
+from apps.track.models import ChangeBatch, ChangeBatchItem, Task, TimeEntry
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 from utils.network import parse_networks
@@ -429,7 +429,7 @@ class TestPlanBatch(BatchTestCase):
         create_item = self.create_item(description="Pairing", type="DEVELOPMENT", startTime="09:30:00")
         client_id = create_item["create"]["clientId"]
         entry_before = time_entry_handler.snapshot(self.entry)
-        delete_before = time_entry_handler.snapshot(self.entry_to_delete)
+        delete_before = time_entry_handler.full_snapshot(self.entry_to_delete)
         response = self.plan(
             [
                 create_item,
@@ -713,6 +713,63 @@ class TestApplyBatch(BatchTestCase):
         assert TimeEntry.objects.filter(pk=self.entry_to_delete.pk).exists()
         batch.refresh_from_db()
         assert batch.state == State.FAILED
+
+    def test_tasks_locked_in_id_order(self):
+        batch = self.plan_ok()
+        with CaptureQueriesContext(connection) as queries:
+            assert self.apply(batch.pk)["ok"] is True
+        task_ids = ", ".join(str(pk) for pk in sorted((self.task.pk, self.task_2.pk)))
+        # A concurrent delete or archive of these tasks waits for the apply
+        assert any(
+            query["sql"].startswith('SELECT "track_task"."id" FROM "track_task"')
+            and query["sql"].endswith(
+                f'WHERE "track_task"."id" IN ({task_ids}) ORDER BY "track_task"."id" ASC FOR NO KEY UPDATE',
+            )
+            for query in queries.captured_queries
+        ), [query["sql"] for query in queries.captured_queries]
+
+    def test_task_deleted_after_planning(self):
+        task = TaskFactory.create(contract=self.task.contract, created_by=self.manager, modified_by=self.manager)
+        batch = self.plan_ok([self.create_item(task=self.gID(task.pk))])
+        task_id = task.pk
+        task.delete()
+        response = self.apply(batch.pk)
+        assert response["ok"] is False
+        assert response["errors"] == [
+            {"index": 0, "field": "task", "messages": [f'Invalid pk "{task_id}" - object does not exist.']},
+        ]
+        batch.refresh_from_db()
+        assert batch.state == State.FAILED
+        assert TimeEntry.objects.count() == 2
+
+    def test_task_deleted_during_apply(self):
+        task = TaskFactory.create(contract=self.task.contract, created_by=self.manager, modified_by=self.manager)
+        batch = self.plan_ok([self.create_item(task=self.gID(task.pk))])
+        write = time_entry_handler.write
+
+        def delete_task_then_write(*args):
+            # A concurrent transaction deletes the task after the apply's checks
+            Task.objects.filter(pk=task.pk).delete()
+            write(*args)
+
+        with mock.patch.object(time_entry_handler, "write", side_effect=delete_task_then_write):
+            response = self.apply(batch.pk)
+        expected = [
+            {
+                "index": None,
+                "field": "nonFieldErrors",
+                "messages": [
+                    "The batch could not be applied because a concurrent change removed or changed a record it"
+                    " references. Plan a new batch.",
+                ],
+            },
+        ]
+        assert response["errors"] == expected
+        batch.refresh_from_db()
+        assert (batch.state, batch.failure) == (State.FAILED, expected)
+        assert TimeEntry.objects.count() == 2
+        # The failed apply rolled back its writes, the task delete included
+        assert Task.objects.filter(pk=task.pk).exists()
 
     def test_client_id_used_after_planning(self):
         create_item = self.create_item()

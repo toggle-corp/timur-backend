@@ -71,6 +71,17 @@ class TimeEntryBatchCreateSerializer(TimeEntrySerializer):
         return client_id
 
 
+class TimeEntryBatchRestoreSerializer(TimeEntryBatchCreateSerializer):
+    """
+    The values of a time entry that a batch restores. Entries that clients created before client ids were checked can
+    hold client ids that aren't ULIDs
+    """
+
+    @typing.override
+    def validate_client_id(self, client_id: str) -> str:
+        return client_id
+
+
 class TimeEntryBatchUpdateSerializer(TimeEntrySerializer):
     """
     Changes a batch makes to an existing time entry. The owner and client id can't change.

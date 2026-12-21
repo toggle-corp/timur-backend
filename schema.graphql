@@ -1344,11 +1344,12 @@ input TimeEntryBatchDeleteInput {
   id: ID!
 }
 
-"""One change. Set exactly one of create, update or delete."""
+"""One change. Set exactly one of create, update, delete or restore."""
 input TimeEntryBatchItemInput @oneOf {
   create: TimeEntryBatchCreateInput
   update: TimeEntryBatchUpdateInput
   delete: TimeEntryBatchDeleteInput
+  restore: ChangeBatchRestoreInput
 }
 
 input TimeEntryBatchPlanInput {

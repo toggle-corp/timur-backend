@@ -36,6 +36,9 @@ Kind = ChangeBatch.Kind
 
 NON_FIELD = "nonFieldErrors"
 CONCURRENT_APPLY_MESSAGE = "The batch could not be applied because of a concurrent change. Plan a new batch."
+CONSTRAINT_FAILED_MESSAGE = (
+    "The batch could not be applied because a concurrent change removed or changed a record it references. Plan a new batch."
+)
 
 
 @dataclasses.dataclass
@@ -801,8 +804,14 @@ def apply_batch(
             with transaction.atomic():
                 handler.lock_for_apply(batch)
                 handler.apply_items(batch, context, user)
+                # Foreign keys are deferred to the commit. Checking them here turns a row that a concurrent
+                # transaction deleted into a failed batch instead of an error at commit
+                connection.check_constraints()
         except BatchApplyFailedError as error:
             errors = error.errors
+        except IntegrityError:
+            logger.warning("Change batch %s failed a database constraint", batch.pk, exc_info=True)
+            errors = [BatchError(None, NON_FIELD, [CONSTRAINT_FAILED_MESSAGE])]
         except OperationalError:
             # A deadlock or a lock timeout with a concurrent transaction
             logger.warning("Change batch %s failed to apply", batch.pk, exc_info=True)
