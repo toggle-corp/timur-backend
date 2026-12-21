@@ -144,6 +144,9 @@ class ChangeBatchItemType:
     user_id: strawberry.ID | None = strawberry_django.field(description="Owner of the time entry. Empty for other kinds.")
     before: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
     after: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
+    restores_item_id: strawberry.ID | None = strawberry_django.field(
+        description="For a restore item: the delete item whose record it re-creates.",
+    )
 
     action = enum_field(ChangeBatchItem.action)
     action_display = enum_display_field(ChangeBatchItem.action)
@@ -151,6 +154,15 @@ class ChangeBatchItemType:
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
         return get_queryset_for_model(ChangeBatchItem, queryset)
+
+    @strawberry_django.field(
+        description="For a delete item: the restore item, of an applied batch, that re-created the record.",
+    )
+    async def restored_by_item_id(self, root: ChangeBatchItem, info: Info) -> strawberry.ID | None:
+        if root.action != ChangeBatchItem.Action.DELETE:
+            return None
+        item_id = await info.context.dl.track.load_restored_by_item_id.load(root.pk)
+        return None if item_id is None else strawberry.ID(str(item_id))
 
     @strawberry_django.field(description="Owner of the time entry. Empty for other kinds.")
     async def user(self, root: ChangeBatchItem, info: Info) -> UserType | None:

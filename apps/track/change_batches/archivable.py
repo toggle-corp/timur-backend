@@ -1,19 +1,19 @@
 """
-Rules shared by the records a batch can create, update, archive and unarchive, but not delete: tasks and contracts.
+Rules shared by the records a batch can archive and unarchive, besides create, update, delete and restore.
 """
 
 import typing
 
 from django.db import models
 
-from apps.common.models import UserResource
 from apps.track.models import ChangeBatch
 from apps.user.models import User
 
-from .base import NON_FIELD, Action, BatchError, ChangeHandler, ItemInput, in_bulk_by_pk
+from .base import NON_FIELD, Action, BatchError, ItemInput, RestoreSources, in_bulk_by_pk
+from .resource import UserResourceChangeHandler
 
 
-class ArchivableChangeHandler(ChangeHandler):
+class ArchivableChangeHandler(UserResourceChangeHandler):
     """
     A handler for a `UserResource` with `is_archived` and a unique `client_id`, below a parent that can be archived
     """
@@ -21,10 +21,11 @@ class ArchivableChangeHandler(ChangeHandler):
     item_actions = {
         "create": Action.CREATE,
         "update": Action.UPDATE,
+        "delete": Action.DELETE,
+        "restore": Action.RESTORE,
         "archive": Action.ARCHIVE,
         "unarchive": Action.UNARCHIVE,
     }
-    client_id_unique_in_db = True
     parent_field: typing.ClassVar[str]
     """Foreign key to the parent, e.g. `contract` for a task"""
     parent_label: typing.ClassVar[str]
@@ -52,17 +53,15 @@ class ArchivableChangeHandler(ChangeHandler):
         parent_model = typing.cast("type[models.Model]", self.model._meta.get_field(self.parent_field).related_model)
         list(
             parent_model._default_manager.select_for_update(no_key=True)
-            .filter(pk__in=parent_ids)
+            .filter(pk__in=sorted(parent_ids))
             .order_by("pk")
             .values_list("pk", flat=True),
         )
 
     @typing.override
-    def save(self, instance: UserResource, action: int, actor: User):
-        if action == Action.CREATE:
-            instance.created_by = actor
-        instance.modified_by = actor
-        instance.save()
+    def prepare_restore(self, item: ItemInput, instance, values: dict, sources: RestoreSources, actor: User):
+        super().prepare_restore(item, instance, values, sources, actor)
+        instance.is_archived = values.get("isArchived", False)
 
     def parent(self, instance) -> models.Model:
         return getattr(instance, self.parent_field)
@@ -73,7 +72,7 @@ class ArchivableChangeHandler(ChangeHandler):
     @typing.override
     def check(self, item: ItemInput, instance, before: dict | None) -> list[BatchError]:
         """
-        A create, and a move to another parent, needs a parent that is not archived
+        A create, a restore, and a move to another parent, needs a parent that is not archived
         """
         new_parent = before is None or before[self.parent_field] != str(getattr(instance, f"{self.parent_field}_id"))
         if new_parent and self.parent(instance).is_archived:  # type: ignore[reportAttributeAccessIssue]

@@ -4,13 +4,16 @@ Bulk changes to contracts, for users who can manage contracts.
 
 import typing
 
+from django.db import models
+
 from apps.api_token.scopes import ApiTokenScope
-from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, Contract
+from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, Contract, TimeEntry
 from apps.track.permissions import CONTRACT_PERMISSION_MESSAGE
 from apps.track.serializers import ContractBatchCreateSerializer, ContractBatchUpdateSerializer
 
 from .archivable import ArchivableChangeHandler
 from .base import register
+from .dependents import Dependents, merge_dependents
 
 
 class ContractChangeHandler(ArchivableChangeHandler):
@@ -45,6 +48,23 @@ class ContractChangeHandler(ArchivableChangeHandler):
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
+
+    @typing.override
+    def dependents(self, target_ids: list[int]) -> dict[int, list[Dependents]]:
+        """
+        The referencing rows, and the time entries of the contract's tasks
+        """
+        time_entry_counts = (
+            TimeEntry.objects.filter(task__contract__in=target_ids)
+            .order_by()
+            .values("task__contract")
+            .annotate(count=models.Count("pk"))
+            .values_list("task__contract", "count")
+        )
+        return merge_dependents(
+            super().dependents(target_ids),
+            {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts},
+        )
 
 
 contract_handler = register(ContractChangeHandler())

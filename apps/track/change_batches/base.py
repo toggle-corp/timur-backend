@@ -7,12 +7,14 @@ in one transaction. A batch holds changes to one kind of record, and a `ChangeHa
 """
 
 import dataclasses
+import datetime
+import functools
 import logging
 import typing
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, OperationalError, models, transaction
+from django.db import IntegrityError, OperationalError, connection, models, transaction
 from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework import serializers
@@ -23,6 +25,7 @@ from apps.api_token.scopes import ApiTokenScope
 from apps.track.models import ChangeBatch, ChangeBatchItem
 from apps.user.models import User
 from utils.common import to_camel_case
+from utils.ulid import generate_ulid
 
 from .dependents import Dependents, count_dependents
 
@@ -58,6 +61,9 @@ class ItemInput:
     action: int
     target_id: int | None = None
     data: dict = dataclasses.field(default_factory=dict)
+    """Serializer input of a create or an update. For a restore on apply, the values the plan stored"""
+    restores_item_id: int | None = None
+    """Delete item of a restore"""
 
 
 @dataclasses.dataclass
@@ -106,6 +112,39 @@ def _parse_target_id(value) -> int | None:
     return target_id if target_id > 0 else None
 
 
+def ensure_sequence_past_rows(model: type[models.Model]):
+    """
+    Move the id sequence of the model's table past the highest id when it is behind, so rows inserted with an explicit
+    id don't collide with later generated ids
+    """
+    table = model._meta.db_table
+    column = typing.cast("models.Field", model._meta.pk).column
+    quote = connection.ops.quote_name
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT setval(seq, max_id) FROM (SELECT MAX({quote(column)}) AS max_id FROM {quote(table)}) AS rows,"  # noqa: S608
+            " (SELECT pg_get_serial_sequence(%s, %s)::regclass AS seq) AS sequence"
+            " WHERE seq IS NOT NULL AND max_id > COALESCE(pg_sequence_last_value(seq), 0)",
+            [table, column],
+        )
+
+
+_MISSING = object()
+
+
+@dataclasses.dataclass
+class RestoreSources:
+    """
+    What the restore items of a batch need: their delete items, which of those an applied batch already restored,
+    which of the deleted ids exist again, and which of the users who created the deleted rows still exist
+    """
+
+    items: dict[int, ChangeBatchItem]
+    restored_item_ids: set[int]
+    existing_target_ids: set[int]
+    existing_user_ids: set[int]
+
+
 class ChangeHandler:
     """
     Rules of one kind of batch: the items it accepts, how they are validated, stored and written
@@ -129,6 +168,8 @@ class ChangeHandler:
     client_id_used_message: typing.ClassVar[str]
     client_id_unique_in_db: typing.ClassVar[bool] = False
     """A database constraint keeps client ids unique, so a create can fail on a concurrent write"""
+    restore_serializer_class: typing.ClassVar[type[serializers.Serializer] | None] = None
+    """Serializer that checks the values of a restore. The create serializer when not set"""
 
     def has_permission(self, user: User) -> bool:
         return user.is_superuser or user.has_perm(self.permission)
@@ -139,6 +180,23 @@ class ChangeHandler:
         Values of a target as stored in the batch audit. Keys and enum names match the GraphQL API
         """
         raise NotImplementedError
+
+    def restore_snapshot(self, instance) -> dict:
+        """
+        Values a restore needs besides the snapshot. The `before` of a delete item and the `after` of a restore item
+        store them with the snapshot
+        """
+        return {}
+
+    def full_snapshot(self, instance) -> dict:
+        return {**self.snapshot(instance), **self.restore_snapshot(instance)}
+
+    def is_stale(self, instance, before: dict) -> bool:
+        """
+        Whether the target changed since `before` was stored. Only the snapshot keys count: the values that only a
+        restore needs are system managed
+        """
+        return any(before.get(key, _MISSING) != value for key, value in self.snapshot(instance).items())
 
     def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:
         """
@@ -172,10 +230,23 @@ class ChangeHandler:
         """
 
     def save(self, instance, action: int, actor: User):
-        instance.save()
+        instance.save(force_insert=action == Action.RESTORE)
 
-    def delete(self, instance):
-        instance.delete()
+    def delete_rows(self, target_ids: list[int]):
+        """
+        Delete the rows with a queryset delete, which skips the model's `delete()`
+        """
+        self.model._base_manager.filter(pk__in=target_ids).delete()
+
+    def save_restored(self, instance, actor: User):
+        """
+        Insert a restored row with its id. The insert sets `created_at` to now, so an update sets it back
+        """
+        created_at = getattr(instance, "created_at", None)
+        self.save(instance, Action.RESTORE, actor)
+        if created_at is not None:
+            self.model._base_manager.filter(pk=instance.pk).update(created_at=created_at)
+            instance.created_at = created_at
 
     # Validation
     @property
@@ -195,14 +266,97 @@ class ChangeHandler:
         """
         return count_dependents(self.model, target_ids)
 
+    # Restore
+    def restore_defaults(self, actor: User) -> dict:
+        """
+        Values of a restore that a delete item stored before its kind snapshotted them
+        """
+        return {"clientId": generate_ulid()}
+
+    def restore_input(self, values: dict) -> dict:
+        return self.snapshot_to_input(values, [key for key in self.input_fields if key in values])
+
+    def restore_check(self, item: ItemInput, instance) -> list[BatchError]:
+        """
+        Rules of the kind that run after the values of a restore are valid, besides `check`
+        """
+        return []
+
+    def prepare_restore(self, item: ItemInput, instance, values: dict, sources: "RestoreSources", actor: User):
+        """
+        Set what a restore keeps from the deleted row besides the fields an item can set
+        """
+        instance.pk = item.target_id
+        if "createdAt" in values:
+            instance.created_at = datetime.datetime.fromisoformat(values["createdAt"])
+
+    def load_restore_sources(self, inputs: list[ItemInput], lock: bool = False) -> "RestoreSources":
+        """
+        The delete items of the restore items, locked on apply, so concurrent restores of one delete item wait for
+        each other
+        """
+        item_ids = [item.restores_item_id for item in inputs if item.restores_item_id is not None]
+        if not item_ids:
+            return RestoreSources(items={}, restored_item_ids=set(), existing_target_ids=set(), existing_user_ids=set())
+        queryset = ChangeBatchItem.objects.select_related("batch").filter(batch__kind=self.kind)
+        if lock:
+            queryset = queryset.select_for_update(of=("self",))
+        items = in_bulk_by_pk(queryset, item_ids)
+        target_ids = {item.target_id for item in items.values() if item.target_id is not None}
+        user_ids = {int(item.before["createdBy"]) for item in items.values() if item.before and "createdBy" in item.before}
+        return RestoreSources(
+            items=items,
+            restored_item_ids=set(
+                ChangeBatchItem.objects.filter(restores_item__in=list(items), batch__state=ChangeBatch.State.APPLIED)
+                .values_list("restores_item_id", flat=True)
+                .order_by(),
+            ),
+            existing_target_ids=set(
+                self.model._base_manager.filter(pk__in=target_ids).values_list("pk", flat=True).order_by(),
+            ),
+            existing_user_ids=set(User.objects.filter(pk__in=user_ids).values_list("pk", flat=True).order_by()),
+        )
+
+    def resolve_restore(
+        self,
+        item: ItemInput,
+        sources: "RestoreSources",
+        seen_item_ids: set[int],
+        actor: User,
+    ) -> tuple[dict | None, list[BatchError]]:
+        """
+        Values that re-create the row of a restore's delete item: the delete item's `before`, with defaults for the
+        keys it lacks. On apply the defaults are the values the plan stored. Sets the item's target id
+        """
+
+        def error(message: str) -> tuple[None, list[BatchError]]:
+            return None, [BatchError(item.index, "itemId", [message])]
+
+        source = sources.items.get(typing.cast("int", item.restores_item_id))
+        if source is None:
+            return error("Delete item not found.")
+        if source.action != Action.DELETE:
+            return error("Only a delete item can be restored.")
+        if source.batch.state != ChangeBatch.State.APPLIED:
+            return error("The delete item's batch is not applied.")
+        if source.pk in sources.restored_item_ids:
+            return error("The delete item is already restored.")
+        if source.pk in seen_item_ids:
+            return error("The delete item is already restored by another item of this batch.")
+        seen_item_ids.add(source.pk)
+        item.target_id = source.target_id
+        return {**(item.data or self.restore_defaults(actor)), **(source.before or {})}, []
+
     def validate(
         self,
         serializer: serializers.Serializer,
         index: int,
         instance,
+        prepare: typing.Callable[[typing.Any], None] | None = None,
     ) -> tuple[typing.Any, list[BatchError]]:
         """
-        Run the serializer, then the model clean, and return the target with the changes set, unsaved
+        Run the serializer, then the model clean, and return the target with the changes set, unsaved. `prepare` sets
+        the values the serializer doesn't check, such as the kept values of a restore, before the model clean
         """
         if not serializer.is_valid():
             return None, _serializer_errors(index, serializer.errors)
@@ -213,6 +367,8 @@ class ChangeHandler:
         else:
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
+        if prepare is not None:
+            prepare(instance)
         try:
             instance.full_clean(exclude=self.clean_exclude, validate_unique=False, validate_constraints=False)
         except DjangoValidationError as error:
@@ -241,14 +397,28 @@ class ChangeHandler:
         inputs: list[ItemInput],
         instances: dict[int, typing.Any],
         context: dict,
+        lock: bool = False,
     ) -> tuple[list[BuiltItem], list[BatchError]]:
         """
-        Validate every item. `instances` holds the targets of the items that change existing records, by id
+        Validate every item. `instances` holds the targets of the items that change existing records, by id. `lock`
+        locks the delete items of restores
         """
         errors: list[BatchError] = []
         built: list[BuiltItem] = []
+        actor = typing.cast("User", context["request"].user)
+
+        sources = self.load_restore_sources(inputs, lock=lock)
+        restore_values: dict[int, dict] = {}
+        seen_item_ids: set[int] = set()
+        for item in inputs:
+            if item.action == Action.RESTORE:
+                values, item_errors = self.resolve_restore(item, sources, seen_item_ids, actor)
+                errors.extend(item_errors)
+                if values is not None:
+                    restore_values[item.index] = values
 
         create_client_ids = {item.data.get("client_id") for item in inputs if item.action == Action.CREATE}
+        create_client_ids |= {values.get("clientId") for values in restore_values.values()}
         used_client_ids = self.used_client_id_keys({client_id for client_id in create_client_ids if client_id})
         seen_target_ids: set[int] = set()
         dependents = self.dependents(
@@ -256,9 +426,33 @@ class ChangeHandler:
         )
 
         for item in inputs:
-            if item.action == Action.CREATE:
-                serializer = self.create_serializer_class(data=item.data, context=context)
-                instance, item_errors = self.validate(serializer, item.index, None)
+            if item.action in (Action.CREATE, Action.RESTORE):
+                values = None
+                prepare = None
+                if item.action == Action.CREATE:
+                    serializer = self.create_serializer_class(data=item.data, context=context)
+                else:
+                    values = restore_values.get(item.index)
+                    if values is None:
+                        continue
+                    assert item.target_id is not None
+                    if item.target_id in seen_target_ids:
+                        errors.append(self.already_changed_error(item.index))
+                        continue
+                    seen_target_ids.add(item.target_id)
+                    if item.target_id in sources.existing_target_ids:
+                        errors.append(
+                            BatchError(
+                                item.index,
+                                "itemId",
+                                [f"The {self.label} exists. Only a deleted {self.label} can be restored."],
+                            ),
+                        )
+                        continue
+                    serializer_class = self.restore_serializer_class or self.create_serializer_class
+                    serializer = serializer_class(data=self.restore_input(values), context=context)
+                    prepare = functools.partial(self.prepare_restore, item, values=values, sources=sources, actor=actor)
+                instance, item_errors = self.validate(serializer, item.index, None, prepare)
                 if instance is not None:
                     key = self.client_id_key(instance)
                     if key in used_client_ids:
@@ -266,8 +460,14 @@ class ChangeHandler:
                     used_client_ids.add(key)
                     if not item_errors:
                         item_errors = self.check(item, instance, None)
+                    if not item_errors and values is not None:
+                        item_errors = self.restore_check(item, instance)
                 errors.extend(item_errors)
-                if instance is not None and not item_errors:
+                if instance is None or item_errors:
+                    continue
+                if values is not None:
+                    built.append(BuiltItem(input=item, instance=instance, before=None, after=self.full_snapshot(instance)))
+                else:
                     built.append(BuiltItem(input=item, instance=instance, before=None, after=self.snapshot(instance)))
                 continue
 
@@ -277,12 +477,9 @@ class ChangeHandler:
                 errors.append(BatchError(item.index, "id", [self.not_found_message]))
                 continue
             if item.target_id in seen_target_ids:
-                errors.append(
-                    BatchError(item.index, "id", [f"The {self.label} is already changed by another item of this batch."]),
-                )
+                errors.append(self.already_changed_error(item.index))
                 continue
             seen_target_ids.add(item.target_id)
-            before = self.snapshot(instance)
 
             if item.action == Action.DELETE:
                 if item.target_id in dependents:
@@ -290,14 +487,18 @@ class ChangeHandler:
                         BatchError(item.index, "id", [self.delete_blocked_message(dependents[item.target_id])]),
                     )
                     continue
-                built.append(BuiltItem(input=item, instance=instance, before=before, after=None))
+                built.append(BuiltItem(input=item, instance=instance, before=self.full_snapshot(instance), after=None))
                 continue
 
+            before = self.snapshot(instance)
             changed, item_errors = self.change(item, instance, before, context)
             errors.extend(item_errors)
             if changed is not None and not item_errors:
                 built.append(BuiltItem(input=item, instance=changed, before=before, after=self.snapshot(changed)))
-        return built, errors
+        return built, sorted(errors, key=lambda error: typing.cast("int", error.index))
+
+    def already_changed_error(self, index: int) -> BatchError:
+        return BatchError(index, "id", [f"The {self.label} is already changed by another item of this batch."])
 
     def parse_items(self, items: list[dict]) -> tuple[list[ItemInput], list[BatchError]]:
         """
@@ -310,6 +511,13 @@ class ChangeHandler:
             data = dict(item[key])
             if action == Action.CREATE:
                 inputs.append(ItemInput(index=index, action=action, data=data))
+                continue
+            if action == Action.RESTORE:
+                restores_item_id = _parse_target_id(data.get("item_id"))
+                if restores_item_id is None:
+                    errors.append(BatchError(index, "itemId", ["Delete item not found."]))
+                    continue
+                inputs.append(ItemInput(index=index, action=action, restores_item_id=restores_item_id))
                 continue
             target_id = _parse_target_id(data.pop("id", None))
             if target_id is None:
@@ -339,6 +547,13 @@ class ChangeHandler:
                 target_id=item.target_id,
                 data=self.snapshot_to_input(item.after, changed),
             )
+        if item.action == Action.RESTORE:
+            return ItemInput(
+                index=item.index,
+                action=item.action,
+                data=item.after or {},
+                restores_item_id=item.restores_item_id,
+            )
         return ItemInput(index=item.index, action=item.action, target_id=item.target_id)
 
     def load_inputs(self, inputs: list[ItemInput], lock: bool = False) -> dict[int, typing.Any]:
@@ -346,15 +561,43 @@ class ChangeHandler:
 
     def write(self, built: list[BuiltItem], items: list[ChangeBatchItem], actor: User):
         """
-        Save the changes. Raises BatchApplyFailedError when a create breaks a database constraint
+        Save the changes. Raises BatchApplyFailedError when a create or a restore breaks a database constraint
         """
         items_by_index = {item.index: item for item in items}
+        delete_ids = []
+        for built_item in built:
+            if built_item.input.action != Action.DELETE:
+                continue
+            delete_ids.append(built_item.instance.pk)
+            # Values that only a restore needs can change between plan and apply
+            item = items_by_index[built_item.input.index]
+            if item.before != built_item.before:
+                item.before = built_item.before
+                item.save(update_fields=("before",))
+        if delete_ids:
+            self.delete_rows(delete_ids)
+
+        restored = False
         for built_item in built:
             action = built_item.input.action
             if action == Action.DELETE:
-                self.delete(built_item.instance)
                 continue
-            if action == Action.CREATE and self.client_id_unique_in_db:
+            if action == Action.RESTORE:
+                try:
+                    with transaction.atomic():
+                        self.save_restored(built_item.instance, actor)
+                except IntegrityError as error:
+                    raise BatchApplyFailedError(
+                        [
+                            BatchError(
+                                built_item.input.index,
+                                "itemId",
+                                [f"The {self.label} could not be restored: its id or client id is in use."],
+                            ),
+                        ],
+                    ) from error
+                restored = True
+            elif action == Action.CREATE and self.client_id_unique_in_db:
                 try:
                     with transaction.atomic():
                         self.save(built_item.instance, action, actor)
@@ -368,6 +611,8 @@ class ChangeHandler:
                 item = items_by_index[built_item.input.index]
                 item.target_id = built_item.instance.pk
                 item.save(update_fields=("target_id",))
+        if restored:
+            ensure_sequence_past_rows(self.model)
 
     def apply_items(self, batch: ChangeBatch, context: dict, actor: User):
         """
@@ -379,18 +624,19 @@ class ChangeHandler:
 
         errors: list[BatchError] = []
         for item in items:
-            if item.action == Action.CREATE:
+            if item.action in (Action.CREATE, Action.RESTORE):
                 continue
             assert item.target_id is not None
+            assert item.before is not None
             instance = instances.get(item.target_id)
             if instance is None:
                 errors.append(BatchError(item.index, "id", [f"The {self.label} was deleted after the batch was planned."]))
-            elif self.snapshot(instance) != item.before:
+            elif self.is_stale(instance, item.before):
                 errors.append(BatchError(item.index, "id", [f"The {self.label} changed after the batch was planned."]))
         if errors:
             raise BatchApplyFailedError(errors)
 
-        built, errors = self.build_items(inputs, instances, context)
+        built, errors = self.build_items(inputs, instances, context, lock=True)
         if errors:
             raise BatchApplyFailedError(errors)
         self.write(built, items, actor)
@@ -497,6 +743,7 @@ def plan_batch(
                     user_id=handler.item_user_id(item.instance),
                     before=item.before,
                     after=item.after,
+                    restores_item_id=item.input.restores_item_id,
                 )
                 for item in built
             ],

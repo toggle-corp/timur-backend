@@ -65,15 +65,29 @@ class TimeEntryBatchPlanInput:
     client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
 
 
-@strawberry.input(description="The record that an archive or unarchive item changes")
+@strawberry.input(description="The record that a delete, archive or unarchive item changes")
 class ChangeBatchTargetInput:
     id: strawberry.ID
 
 
-@strawberry.input(one_of=True, description="One change. Set exactly one of create, update, archive or unarchive.")
+@strawberry.input(
+    description=(
+        "The delete item, of an applied batch of the same kind, whose record a restore item re-creates with its original id"
+    ),
+)
+class ChangeBatchRestoreInput:
+    item_id: strawberry.ID
+
+
+ARCHIVABLE_ITEM_DESCRIPTION = "One change. Set exactly one of create, update, delete, restore, archive or unarchive."
+
+
+@strawberry.input(one_of=True, description=ARCHIVABLE_ITEM_DESCRIPTION)
 class TaskBatchItemInput:
     create: TaskBatchCreateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
     update: TaskBatchUpdateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    delete: ChangeBatchTargetInput | None = strawberry.UNSET
+    restore: ChangeBatchRestoreInput | None = strawberry.UNSET
     archive: ChangeBatchTargetInput | None = strawberry.UNSET
     unarchive: ChangeBatchTargetInput | None = strawberry.UNSET
 
@@ -85,10 +99,12 @@ class TaskBatchPlanInput:
     client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
 
 
-@strawberry.input(one_of=True, description="One change. Set exactly one of create, update, archive or unarchive.")
+@strawberry.input(one_of=True, description=ARCHIVABLE_ITEM_DESCRIPTION)
 class ContractBatchItemInput:
     create: ContractBatchCreateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
     update: ContractBatchUpdateInput | None = strawberry.UNSET  # type: ignore[reportInvalidTypeForm]
+    delete: ChangeBatchTargetInput | None = strawberry.UNSET
+    restore: ChangeBatchRestoreInput | None = strawberry.UNSET
     archive: ChangeBatchTargetInput | None = strawberry.UNSET
     unarchive: ChangeBatchTargetInput | None = strawberry.UNSET
 

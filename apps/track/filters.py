@@ -287,3 +287,21 @@ class ChangeBatchItemFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}target_id": value})
+
+    @strawberry_django.filter_field(
+        description="True for the delete items of applied batches that no applied restore item re-created yet",
+    )
+    def restorable(
+        self,
+        queryset: models.QuerySet,
+        value: bool,
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        applied_restores = ChangeBatchItem.objects.filter(
+            restores_item=models.OuterRef(f"{prefix}pk"),
+            batch__state=ChangeBatch.State.APPLIED,
+        )
+        q = models.Q(
+            **{f"{prefix}action": ChangeBatchItem.Action.DELETE, f"{prefix}batch__state": ChangeBatch.State.APPLIED},
+        ) & ~models.Q(models.Exists(applied_restores))
+        return queryset, q if value else ~q

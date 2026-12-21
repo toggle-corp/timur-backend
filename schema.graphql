@@ -195,6 +195,7 @@ enum ChangeBatchItemActionEnum {
   DELETE
   ARCHIVE
   UNARCHIVE
+  RESTORE
 }
 
 input ChangeBatchItemFilter {
@@ -213,6 +214,11 @@ input ChangeBatchItemFilter {
 
   """Id of the changed record. Combine with kind."""
   targetId: ID
+
+  """
+  True for the delete items of applied batches that no applied restore item re-created yet
+  """
+  restorable: Boolean
 }
 
 input ChangeBatchItemOrder {
@@ -233,8 +239,16 @@ type ChangeBatchItemType {
   userId: ID
   before: GenericScalar
   after: GenericScalar
+
+  """For a restore item: the delete item whose record it re-creates."""
+  restoresItemId: ID
   action: ChangeBatchItemActionEnum!
   actionDisplay: String!
+
+  """
+  For a delete item: the restore item, of an applied batch, that re-created the record.
+  """
+  restoredByItemId: ID
 
   """Owner of the time entry. Empty for other kinds."""
   user: UserType
@@ -264,6 +278,13 @@ input ChangeBatchOrder {
   createdAt: Ordering
 }
 
+"""
+The delete item, of an applied batch of the same kind, whose record a restore item re-creates with its original id
+"""
+input ChangeBatchRestoreInput {
+  itemId: ID!
+}
+
 enum ChangeBatchStateEnum {
   PLANNED
   APPLIED
@@ -272,7 +293,7 @@ enum ChangeBatchStateEnum {
   FAILED
 }
 
-"""The record that an archive or unarchive item changes"""
+"""The record that a delete, archive or unarchive item changes"""
 input ChangeBatchTargetInput {
   id: ID!
 }
@@ -401,10 +422,14 @@ input ContractBatchCreateInput {
   totalEstimatedHours: Float
 }
 
-"""One change. Set exactly one of create, update, archive or unarchive."""
+"""
+One change. Set exactly one of create, update, delete, restore, archive or unarchive.
+"""
 input ContractBatchItemInput @oneOf {
   create: ContractBatchCreateInput
   update: ContractBatchUpdateInput
+  delete: ChangeBatchTargetInput
+  restore: ChangeBatchRestoreInput
   archive: ChangeBatchTargetInput
   unarchive: ChangeBatchTargetInput
 }
@@ -1104,10 +1129,14 @@ input TaskBatchCreateInput {
   estimatedHours: Float
 }
 
-"""One change. Set exactly one of create, update, archive or unarchive."""
+"""
+One change. Set exactly one of create, update, delete, restore, archive or unarchive.
+"""
 input TaskBatchItemInput @oneOf {
   create: TaskBatchCreateInput
   update: TaskBatchUpdateInput
+  delete: ChangeBatchTargetInput
+  restore: ChangeBatchRestoreInput
   archive: ChangeBatchTargetInput
   unarchive: ChangeBatchTargetInput
 }

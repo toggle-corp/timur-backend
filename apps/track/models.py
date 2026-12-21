@@ -306,6 +306,7 @@ class ChangeBatchItem(models.Model):
         DELETE = 3, _("Delete")
         ARCHIVE = 4, _("Archive")
         UNARCHIVE = 5, _("Unarchive")
+        RESTORE = 6, _("Restore")
 
     batch = models.ForeignKey(ChangeBatch, on_delete=models.CASCADE, related_name="items")
     index = models.PositiveIntegerField(help_text=_("Position of the item in the planned batch"))
@@ -325,12 +326,21 @@ class ChangeBatchItem(models.Model):
     )
     before = models.JSONField(null=True, blank=True)
     after = models.JSONField(null=True, blank=True)
+    restores_item = models.ForeignKey(
+        "self",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="restore_items",
+        help_text=_("Delete item whose record a restore item re-creates. Empty for other actions"),
+    )
 
     # Typing
     id: int
     pk: int
     batch_id: int
     user_id: int | None
+    restores_item_id: int | None
     get_action_display: typing.Callable[..., str]
 
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]

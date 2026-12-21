@@ -9,7 +9,7 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import ChangeBatchItem, Contract, Task
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task
 
 if typing.TYPE_CHECKING:
     from .types import ChangeBatchItemType, ContractType, TaskType
@@ -57,6 +57,18 @@ def load_change_batch_item_count(keys: list[int]) -> list[int]:
     return [counts.get(key, 0) for key in keys]
 
 
+def load_restored_by_item_id(keys: list[int]) -> list[int | None]:
+    """
+    For each delete item, the restore item of an applied batch that re-created its record
+    """
+    restored_by = dict(
+        ChangeBatchItem.objects.filter(restores_item__in=keys, batch__state=ChangeBatch.State.APPLIED)
+        .order_by()
+        .values_list("restores_item", "pk"),
+    )
+    return [restored_by.get(key) for key in keys]
+
+
 class TrackDataLoader:
     @cached_property
     def load_task(self):
@@ -77,3 +89,7 @@ class TrackDataLoader:
     @cached_property
     def load_change_batch_item_count(self):
         return DataLoader(load_fn=sync_to_async(load_change_batch_item_count))
+
+    @cached_property
+    def load_restored_by_item_id(self):
+        return DataLoader(load_fn=sync_to_async(load_restored_by_item_id))
