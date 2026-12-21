@@ -300,14 +300,62 @@ class GoogleCalendar:
             )
         timur_obj.save(update_fields=("google_calendar_sync_status", "google_calendar_html_link"))
 
+    def insert_remote_event(self, timur_obj: Event | Deadline) -> "CalendarEvent":
+        """
+        Create the Google Calendar event of the row and return it. Saves nothing
+        """
+        return (
+            self.service.events()
+            .insert(
+                calendarId=self.calendar_id,
+                body=self._generate_google_calendar_event_data(timur_obj),
+            )
+            .execute()
+        )
+
+    def update_remote_event(self, timur_obj: Event | Deadline) -> "CalendarEvent | None":
+        """
+        Update the row's Google Calendar event and return it, or None when the event is gone: deleted or cancelled in
+        the calendar. Saves nothing
+        """
+        try:
+            calendar_event_data = (
+                self.service.events()
+                .get(
+                    calendarId=self.calendar_id,
+                    eventId=timur_obj.google_calendar_event_id,
+                )
+                .execute()
+            )
+            calendar_event_data.update(self._generate_google_calendar_event_data(timur_obj))
+            updated_event = (
+                self.service.events()
+                .update(
+                    calendarId=self.calendar_id,
+                    eventId=timur_obj.google_calendar_event_id,
+                    body=calendar_event_data,
+                )
+                .execute()
+            )
+        except GoogleHttpError as error:
+            if error.status_code in (404, 410):
+                return None
+            raise
+        if updated_event.get("status") == "cancelled":
+            return None
+        return updated_event
+
+    def delete_event_by_id(self, google_calendar_event_id: str):
+        self.service.events().delete(
+            calendarId=self.calendar_id,
+            eventId=google_calendar_event_id,
+        ).execute()
+        logger.info("Event with ID '%s' has been deleted", google_calendar_event_id)
+
     # Delete an event from Google Calendar
     def delete_event(self, timur_obj: Event | Deadline):
         try:
-            self.service.events().delete(
-                calendarId=self.calendar_id,
-                eventId=timur_obj.google_calendar_event_id,
-            ).execute()
-            logger.info("Event with ID '%s' has been deleted", timur_obj.google_calendar_event_id)
+            self.delete_event_by_id(timur_obj.google_calendar_event_id)  # type: ignore[reportArgumentType]
             timur_obj.google_calendar_event_id = None
             timur_obj.save(update_fields=("google_calendar_event_id",))
         except GoogleHttpError:

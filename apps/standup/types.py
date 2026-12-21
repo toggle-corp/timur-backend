@@ -6,7 +6,7 @@ import strawberry_django
 from asgiref.sync import sync_to_async
 from django.db import models
 
-from apps.api_token.scopes import ScopeTag, type_scope
+from apps.api_token.scopes import ApiTokenScope, ScopeTag, type_scope
 from apps.common.models import Event
 from apps.common.types import UserResourceTypeMixin
 from apps.journal.enums import JournalLeaveTypeEnum, JournalWorkFromHomeTypeEnum
@@ -22,11 +22,13 @@ from utils.common import get_queryset_for_model
 from utils.strawberry.types import string_field
 
 
-@type_scope(ScopeTag.SESSION_ONLY)
+@type_scope(ApiTokenScope.QUOTE_READ)
 @strawberry_django.type(Quote)
 class QuoteType(UserResourceTypeMixin):
     id: strawberry.ID
     client_id: strawberry.ID
+    auto_select: strawberry.auto
+    last_viewed: strawberry.auto
 
     text = string_field(Quote.text)
     author = string_field(Quote.author)

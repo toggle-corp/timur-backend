@@ -12,6 +12,8 @@ from apps.user.models import User
 from main.caches import CacheKey
 from utils.ulid import generate_ulid, validate_ulid
 
+MANAGE_EVENTS_PERM = "common.manage_events"
+
 
 # -- Abstracts
 class UserResource(models.Model):
@@ -102,14 +104,21 @@ class Event(UserResource):
 
     class Meta(UserResource.Meta):
         constraints = [client_id_not_blank_constraint("common", "event")]
+        permissions = [
+            ("manage_events", _("Can plan and apply bulk event changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):
         return f"{self.name} - {self.get_type_display()}"
 
     @typing.override
-    def save(self, *args, **kwargs):
-        self.reload_cache()
+    def save(self, *args, reload_cache: bool = True, **kwargs):
+        """
+        `reload_cache=False` leaves the event dates cache to the caller, e.g. to reload it after the transaction commits
+        """
+        if reload_cache:
+            self.reload_cache()
         return super().save(*args, **kwargs)
 
     @typing.override

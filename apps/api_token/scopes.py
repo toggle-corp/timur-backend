@@ -54,8 +54,12 @@ class ApiTokenScope(models.TextChoices):
     PROJECT_READ = "project:read", _("Projects: read")
     TASK_WRITE = "task:write", _("Tasks: write")
     CONTRACT_WRITE = "contract:write", _("Contracts: write")
+    DEADLINE_WRITE = "deadline:write", _("Deadlines: write")
     USER_READ = "user:read", _("Users: read")
     EVENT_READ = "event:read", _("Events: read")
+    EVENT_WRITE = "event:write", _("Events: write")
+    QUOTE_READ = "quote:read", _("Quotes: read")
+    QUOTE_WRITE = "quote:write", _("Quotes: write")
     TIME_ENTRY_READ = "time_entry:read", _("All users' time entries: read")
     TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
     CHANGE_AUDIT_READ = "change_audit:read", _("Change audit: read")
@@ -103,8 +107,21 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Plan, apply and discard bulk changes to contracts. Includes Projects: read. Only works for users with the"
         " permission to manage contracts.",
     ),
+    ApiTokenScope.DEADLINE_WRITE: _(
+        "Plan, apply and discard bulk changes to deadlines. Includes Projects: read. Only works for users with the"
+        " permission to manage deadlines.",
+    ),
     ApiTokenScope.USER_READ: _("Read the profiles of all users."),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
+    ApiTokenScope.EVENT_WRITE: _(
+        "Plan, apply and discard bulk changes to events and holidays. Includes Events: read. Only works for users"
+        " with the permission to manage events.",
+    ),
+    ApiTokenScope.QUOTE_READ: _("Read the stand-up quotes."),
+    ApiTokenScope.QUOTE_WRITE: _(
+        "Plan, apply and discard bulk changes to stand-up quotes. Includes Quotes: read. Only works for users with the"
+        " permission to manage quotes.",
+    ),
     ApiTokenScope.TIME_ENTRY_READ: _(
         "Read the time entries of every user. Includes Your time entries: read. Only works for users with the"
         " permission to manage all time entries.",
@@ -115,7 +132,7 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.CHANGE_AUDIT_READ: _(
         "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
-        " (time entries, tasks, contracts).",
+        " (time entries, tasks, contracts, deadlines, events, quotes).",
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
@@ -137,8 +154,19 @@ API_TOKEN_RESOURCES = {
         _("Contracts"),
         _("Bulk changes to contracts. Only for users with the permission to manage contracts."),
     ),
+    "deadline": (
+        _("Deadlines"),
+        _("Bulk changes to deadlines. Only for users with the permission to manage deadlines."),
+    ),
     "user": (_("Users"), _("Profiles of all users.")),
-    "event": (_("Events"), _("Events and holidays.")),
+    "event": (
+        _("Events"),
+        _("Events and holidays, and bulk changes to them. Changes only for users with the permission to manage events."),
+    ),
+    "quote": (
+        _("Quotes"),
+        _("Stand-up quotes, and bulk changes to them. Changes only for users with the permission to manage quotes."),
+    ),
     "time_entry": (
         _("All users' time entries"),
         _(
@@ -163,9 +191,10 @@ API_TOKEN_RESOURCES = {
 EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
     # `timeEntries` returns `TimeEntryType`, which is tagged `my_time_entry:read`
     ApiTokenScope.TIME_ENTRY_READ.value: frozenset({ApiTokenScope.MY_TIME_ENTRY_READ.value}),
-    # Planning task and contract batches needs the ids of contracts and projects
+    # Planning task, contract and deadline batches needs the ids of contracts and projects
     ApiTokenScope.TASK_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
     ApiTokenScope.CONTRACT_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
+    ApiTokenScope.DEADLINE_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
 }
 
 
