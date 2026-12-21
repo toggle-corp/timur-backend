@@ -6,6 +6,7 @@ change. Applying the batch validates again, checks that no target changed since 
 in one transaction. A batch holds changes to one kind of record, and a `ChangeHandler` holds the rules of each kind.
 """
 
+import collections
 import dataclasses
 import datetime
 import functools
@@ -23,6 +24,7 @@ from apps.api_token.auth import get_client_ip, get_request_api_token
 from apps.api_token.models import ApiToken
 from apps.api_token.scopes import ApiTokenScope
 from apps.track.models import ChangeBatch, ChangeBatchItem
+from apps.track.serializers import BATCH_RELATED_ROWS, BatchPrimaryKeyRelatedField
 from apps.user.models import User
 from utils.common import to_camel_case
 from utils.ulid import generate_ulid
@@ -400,6 +402,33 @@ class ChangeHandler:
             errors = self.check(item, instance, before)
         return instance, errors
 
+    def load_related_rows(self, inputs: list[ItemInput], restore_values: dict[int, dict], context: dict) -> dict:
+        """
+        Rows that the relation fields of the item serializers read, with one query per field instead of one per item,
+        by serializer class and field name
+        """
+        data_by_class: dict[type[serializers.Serializer], list[dict]] = collections.defaultdict(list)
+        for item in inputs:
+            if item.action == Action.CREATE:
+                data_by_class[self.create_serializer_class].append(item.data)
+            elif item.action == Action.UPDATE:
+                data_by_class[self.update_serializer_class].append(item.data)
+            elif item.action == Action.RESTORE and item.index in restore_values:
+                try:
+                    data = self.restore_input(restore_values[item.index])
+                except SNAPSHOT_ERRORS:
+                    # Validating the item raises the error again
+                    continue
+                data_by_class[self.restore_serializer_class or self.create_serializer_class].append(data)
+        rows = {}
+        for serializer_class, data_list in data_by_class.items():
+            for name, field in serializer_class(context=context).fields.items():
+                if not isinstance(field, BatchPrimaryKeyRelatedField):
+                    continue
+                pks = {pk for data in data_list if name in data and (pk := field.to_pk(data[name])) is not None}
+                rows[(serializer_class, name)] = field.get_queryset().in_bulk(pks)
+        return rows
+
     def build_items(
         self,
         inputs: list[ItemInput],
@@ -424,6 +453,7 @@ class ChangeHandler:
                 errors.extend(item_errors)
                 if values is not None:
                     restore_values[item.index] = values
+        context = {**context, BATCH_RELATED_ROWS: self.load_related_rows(inputs, restore_values, context)}
 
         create_client_ids = {item.data.get("client_id") for item in inputs if item.action == Action.CREATE}
         create_client_ids |= {values.get("clientId") for values in restore_values.values()}
