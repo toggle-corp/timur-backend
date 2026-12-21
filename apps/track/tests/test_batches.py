@@ -3,7 +3,7 @@ import typing
 from unittest import mock
 
 from django.contrib.auth.models import Permission
-from django.db import OperationalError, connection
+from django.db import DataError, OperationalError, connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
@@ -12,6 +12,7 @@ from ulid import ULID
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
+from apps.track.change_batches.base import logger as base_logger
 from apps.track.change_batches.time_entry import time_entry_handler
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Task, TimeEntry
@@ -692,6 +693,37 @@ class TestApplyBatch(BatchTestCase):
         )
         self.entry.refresh_from_db()
         assert (self.entry.task, self.entry.duration) == (self.task, 60)
+
+    def test_unexpected_database_error_fails_batch(self):
+        batch = self.plan_ok()
+        write = time_entry_handler.write
+
+        def write_then_fail(*args):
+            write(*args)
+            with connection.cursor() as cursor:
+                # Division by zero raises a DataError
+                cursor.execute("SELECT 1 / 0")
+
+        with (
+            mock.patch.object(time_entry_handler, "write", side_effect=write_then_fail),
+            self.assertLogs(base_logger, level="ERROR") as logs,
+        ):
+            response = self.apply(batch.pk)
+        self.assert_failed_and_unchanged(
+            batch,
+            response,
+            [
+                {
+                    "index": None,
+                    "field": "nonFieldErrors",
+                    "messages": ["The batch could not be applied because of an unexpected error. Plan a new batch."],
+                },
+            ],
+        )
+        assert logs.records[-1].getMessage() == f"Change batch {batch.pk} failed to apply because of an unexpected error"
+        exc_info = logs.records[-1].exc_info
+        assert exc_info is not None
+        assert isinstance(exc_info[1], DataError)
 
     def test_entry_changed_after_planning(self):
         batch = self.plan_ok()
