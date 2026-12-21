@@ -14,7 +14,7 @@ import typing
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, OperationalError, connection, models, transaction
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, models, transaction
 from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework import serializers
@@ -39,6 +39,9 @@ CONCURRENT_APPLY_MESSAGE = "The batch could not be applied because of a concurre
 CONSTRAINT_FAILED_MESSAGE = (
     "The batch could not be applied because a concurrent change removed or changed a record it references. Plan a new batch."
 )
+UNEXPECTED_ERROR_MESSAGE = "The batch could not be applied because of an unexpected error. Plan a new batch."
+# Errors of stored values that don't convert back to a record, e.g. a malformed snapshot of an older delete item
+SNAPSHOT_ERRORS = (ValueError, TypeError, KeyError)
 
 
 @dataclasses.dataclass
@@ -818,6 +821,9 @@ def apply_batch(
             # A deadlock or a lock timeout with a concurrent transaction
             logger.warning("Change batch %s failed to apply", batch.pk, exc_info=True)
             errors = [BatchError(None, NON_FIELD, [CONCURRENT_APPLY_MESSAGE])]
+        except (DatabaseError, *SNAPSHOT_ERRORS):
+            logger.exception("Change batch %s failed to apply because of an unexpected error", batch.pk)
+            errors = [BatchError(None, NON_FIELD, [UNEXPECTED_ERROR_MESSAGE])]
         else:
             batch.state = ChangeBatch.State.APPLIED
             batch.applied_at = timezone.now()

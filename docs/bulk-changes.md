@@ -568,7 +568,7 @@ Only the user who planned the batch can discard it, and only while it is `PLANNE
 | `APPLIED` | All changes written |
 | `DISCARDED` | Discarded by its planner |
 | `EXPIRED` | Not applied within 24 hours of planning |
-| `FAILED` | Apply found a changed record or an invalid item, or a concurrent change blocked it or removed a record it references, and wrote nothing |
+| `FAILED` | Apply found a changed record or an invalid item, a concurrent change blocked it or removed a record it references, or it hit an unexpected error, and wrote nothing |
 
 Every batch is kept, in every state. A planned batch past its 24 hours is stored as `EXPIRED` when someone tries to apply or discard it. Until then, the API already shows it as `EXPIRED` (the `state` field and the `states` filter).
 
@@ -633,6 +633,7 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `The batch is <state>. Only a planned batch can be applied.` (or `discarded`) | The batch is applied, discarded, expired or failed |
 | `The batch could not be applied because of a concurrent change. Plan a new batch.` | Apply: a deadlock or lock timeout with a concurrent transaction |
 | `The batch could not be applied because a concurrent change removed or changed a record it references. Plan a new batch.` | Apply: a concurrent transaction deleted a record the batch references |
+| `The batch could not be applied because of an unexpected error. Plan a new batch.` | Apply: another database error, or stored values that don't convert back to a record (e.g. a malformed `before` of an old delete item). The server logs the error |
 | `Batch not found.` | Unknown batch id, or a batch planned by another user, superusers included. `result` is `null` |
 
 Field validation messages (unknown task, blank name, invalid duration) come from the same serializers as the other API inputs.

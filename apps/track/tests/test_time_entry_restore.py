@@ -4,6 +4,7 @@ import typing
 from django.db import connection
 from django.utils import timezone
 
+from apps.track.change_batches.base import logger as base_logger
 from apps.track.change_batches.time_entry import time_entry_handler
 from apps.track.models import ChangeBatch, ChangeBatchItem, Task, TimeEntry
 from apps.track.tests.test_batches import BatchTestCase, new_client_id
@@ -163,4 +164,22 @@ class TestTimeEntryRestore(BatchTestCase):
         ChangeBatchItem.objects.filter(pk=delete_item.pk).update(before={**before, **negative})
         response = self.apply(response["result"]["id"])
         assert self.errors(response) == [(0, "nonFieldErrors", [invalid[0][1]])]
+        assert not TimeEntry.objects.filter(pk=self.entry_to_delete.pk).exists()
+
+    def test_malformed_snapshot_fails_apply(self):
+        delete_item = self.delete(self.entry_to_delete)
+        response = self.plan([self.restore(delete_item)])
+        assert response["ok"] is True, response
+        batch_id = response["result"]["id"]
+        ChangeBatchItem.objects.filter(pk=delete_item.pk).update(
+            before={**typing.cast("dict", delete_item.before), "createdAt": "not a time"},
+        )
+        with self.assertLogs(base_logger, level="ERROR") as logs:
+            response = self.apply(batch_id)
+        message = "The batch could not be applied because of an unexpected error. Plan a new batch."
+        assert self.errors(response) == [(None, "nonFieldErrors", [message])]
+        assert ChangeBatch.objects.get(pk=batch_id).state == State.FAILED
+        exc_info = logs.records[-1].exc_info
+        assert exc_info is not None
+        assert isinstance(exc_info[1], ValueError)
         assert not TimeEntry.objects.filter(pk=self.entry_to_delete.pk).exists()
