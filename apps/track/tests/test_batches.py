@@ -592,6 +592,32 @@ class TestPlanBatch(BatchTestCase):
         assert content["data"] is None
         assert not ChangeBatch.objects.exists()
 
+    def test_plan_reports_invalid_ids_of_loaded_relations(self):
+        response = self.plan(
+            [
+                self.create_item(),
+                self.create_item(task="999999"),
+                {**self.create_item(), "create": {**self.create_item()["create"], "user": "999999", "task": "abc"}},
+            ],
+        )
+        assert response["ok"] is False
+        assert [(error["index"], error["field"], error["messages"]) for error in response["errors"]] == [
+            (1, "task", ['Invalid pk "999999" - object does not exist.']),
+            (2, "user", ['Invalid pk "999999" - object does not exist.']),
+            (2, "task", ["Incorrect type. Expected pk value, received str."]),
+        ]
+
+    def test_plan_queries_dont_grow_with_items(self):
+        def plan_queries(count: int) -> int:
+            items = [self.create_item(date=f"2026-11-{index % 28 + 1:02}") for index in range(count)]
+            with CaptureQueriesContext(connection) as queries:
+                self.plan_ok(items)
+            return len(queries)
+
+        few, many = plan_queries(10), plan_queries(ChangeBatch.MAX_ITEMS)
+        # The users and tasks of the items are read once, not once per item
+        assert few == many, (few, many)
+
 
 class TestApplyBatch(BatchTestCase):
     @typing.override

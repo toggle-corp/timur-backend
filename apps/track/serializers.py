@@ -17,6 +17,50 @@ from utils.ulid import validate_ulid
 
 from .models import Contract, Task, TimeEntry
 
+if typing.TYPE_CHECKING:
+    from django.db import models
+
+# Context key of the related rows a batch loads for all its items, by serializer class and field name
+BATCH_RELATED_ROWS = "batch_related_rows"
+
+
+class BatchPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    """
+    Reads the related row from the rows the batch loaded for all its items, when the context holds them. A value that
+    isn't loaded, e.g. an invalid id, is read as by `PrimaryKeyRelatedField`, with the same errors
+    """
+
+    def to_pk(self, data) -> typing.Any:
+        """
+        The primary key that `PrimaryKeyRelatedField` looks up for `data`, or None when `data` isn't one
+        """
+        try:
+            if self.pk_field is not None:
+                data = typing.cast("serializers.Field", self.pk_field).to_internal_value(data)
+            if isinstance(data, bool):
+                return None
+            pk_field = typing.cast("models.Field", self.get_queryset().model._meta.pk)
+            return pk_field.get_prep_value(data)
+        except (TypeError, ValueError, serializers.ValidationError):
+            return None
+
+    @typing.override
+    def to_internal_value(self, data):
+        rows = self.context.get(BATCH_RELATED_ROWS, {}).get((type(self.parent), self.field_name))
+        if rows is not None:
+            pk = self.to_pk(data)
+            if pk in rows:
+                return rows[pk]
+        return super().to_internal_value(data)
+
+
+class BatchSerializerMixin(serializers.ModelSerializer):
+    """
+    A serializer that validates the items of a batch: its relation fields read the rows the batch loaded
+    """
+
+    serializer_related_field = BatchPrimaryKeyRelatedField
+
 
 # FIXME: Use UserResourceSerializer later instead of TempClientIdMixin
 class TimeEntrySerializer(TempClientIdMixin, serializers.ModelSerializer):
@@ -55,15 +99,15 @@ class TimeEntryBulkSerializer(TimeEntrySerializer):
         )
 
 
-class TimeEntryBatchCreateSerializer(TimeEntrySerializer):
+class TimeEntryBatchCreateSerializer(BatchSerializerMixin, TimeEntrySerializer):
     """
     A time entry that a batch creates for any user. Only used to validate: the batch writes the entry.
     """
 
-    user = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    user = BatchPrimaryKeyRelatedField(queryset=User.objects.all())
     client_id = StringIDField()
 
-    class Meta(TimeEntrySerializer.Meta):
+    class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
             "user",
             *TimeEntrySerializer.Meta.fields,
@@ -85,7 +129,7 @@ class TimeEntryBatchRestoreSerializer(TimeEntryBatchCreateSerializer):
         return client_id
 
 
-class TimeEntryBatchUpdateSerializer(TimeEntrySerializer):
+class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
     """
     Changes a batch makes to an existing time entry. The owner and client id can't change.
     Only used to validate: the batch writes the entry.
@@ -93,7 +137,7 @@ class TimeEntryBatchUpdateSerializer(TimeEntrySerializer):
 
     id = IntegerIDField()
 
-    class Meta(TimeEntrySerializer.Meta):
+    class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
             "id",
             "task",
@@ -111,7 +155,7 @@ class TimeEntryBatchUpdateSerializer(TimeEntrySerializer):
         }
 
 
-class TaskBatchCreateSerializer(serializers.ModelSerializer):
+class TaskBatchCreateSerializer(BatchSerializerMixin):
     """
     A task that a batch creates. Only used to validate: the batch writes the task.
     """
@@ -132,7 +176,7 @@ class TaskBatchCreateSerializer(serializers.ModelSerializer):
         return client_id
 
 
-class TaskBatchUpdateSerializer(serializers.ModelSerializer):
+class TaskBatchUpdateSerializer(BatchSerializerMixin):
     """
     Changes a batch makes to an existing task. The client id can't change.
     Only used to validate: the batch writes the task.
@@ -154,7 +198,7 @@ class TaskBatchUpdateSerializer(serializers.ModelSerializer):
         }
 
 
-class ContractBatchCreateSerializer(serializers.ModelSerializer):
+class ContractBatchCreateSerializer(BatchSerializerMixin):
     """
     A contract that a batch creates. Only used to validate: the batch writes the contract.
     """
@@ -176,7 +220,7 @@ class ContractBatchCreateSerializer(serializers.ModelSerializer):
         return client_id
 
 
-class ContractBatchUpdateSerializer(serializers.ModelSerializer):
+class ContractBatchUpdateSerializer(BatchSerializerMixin):
     """
     Changes a batch makes to an existing contract. The client id can't change.
     Only used to validate: the batch writes the contract.
@@ -199,7 +243,7 @@ class ContractBatchUpdateSerializer(serializers.ModelSerializer):
         }
 
 
-class DeadlineBatchCreateSerializer(serializers.ModelSerializer):
+class DeadlineBatchCreateSerializer(BatchSerializerMixin):
     """
     A deadline that a batch creates. Only used to validate: the batch writes the deadline.
     """
@@ -224,7 +268,7 @@ class DeadlineBatchCreateSerializer(serializers.ModelSerializer):
         return client_id
 
 
-class DeadlineBatchUpdateSerializer(serializers.ModelSerializer):
+class DeadlineBatchUpdateSerializer(BatchSerializerMixin):
     """
     Changes a batch makes to an existing deadline. The client id can't change.
     Only used to validate: the batch writes the deadline.
@@ -252,7 +296,7 @@ class DeadlineBatchUpdateSerializer(serializers.ModelSerializer):
         }
 
 
-class EventBatchCreateSerializer(serializers.ModelSerializer):
+class EventBatchCreateSerializer(BatchSerializerMixin):
     """
     An event that a batch creates. Only used to validate: the batch writes the event.
     """
@@ -275,7 +319,7 @@ class EventBatchCreateSerializer(serializers.ModelSerializer):
         return client_id
 
 
-class EventBatchUpdateSerializer(serializers.ModelSerializer):
+class EventBatchUpdateSerializer(BatchSerializerMixin):
     """
     Changes a batch makes to an existing event. The client id can't change.
     Only used to validate: the batch writes the event.
@@ -300,7 +344,7 @@ class EventBatchUpdateSerializer(serializers.ModelSerializer):
         }
 
 
-class QuoteBatchCreateSerializer(serializers.ModelSerializer):
+class QuoteBatchCreateSerializer(BatchSerializerMixin):
     """
     A quote that a batch creates. Only used to validate: the batch writes the quote.
     """
@@ -321,7 +365,7 @@ class QuoteBatchCreateSerializer(serializers.ModelSerializer):
         return client_id
 
 
-class QuoteBatchUpdateSerializer(serializers.ModelSerializer):
+class QuoteBatchUpdateSerializer(BatchSerializerMixin):
     """
     Changes a batch makes to an existing quote. The client id can't change.
     Only used to validate: the batch writes the quote.
