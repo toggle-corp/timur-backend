@@ -24,6 +24,8 @@ from apps.track.models import ChangeBatch, ChangeBatchItem
 from apps.user.models import User
 from utils.common import to_camel_case
 
+from .dependents import Dependents, count_dependents
+
 logger = logging.getLogger(__name__)
 
 Action = ChangeBatchItem.Action
@@ -183,6 +185,16 @@ class ChangeHandler:
     def new_instance(self, validated_data: dict):
         return self.model(**validated_data)
 
+    def delete_blocked_message(self, dependents: list[Dependents]) -> str:
+        listed = ", ".join(str(item) for item in dependents)
+        return f"The {self.label} can't be deleted while other records reference it: {listed}."
+
+    def dependents(self, target_ids: list[int]) -> dict[int, list[Dependents]]:
+        """
+        Rows that reference the targets of delete items, by target id. Any of them blocks the delete
+        """
+        return count_dependents(self.model, target_ids)
+
     def validate(
         self,
         serializer: serializers.Serializer,
@@ -239,6 +251,9 @@ class ChangeHandler:
         create_client_ids = {item.data.get("client_id") for item in inputs if item.action == Action.CREATE}
         used_client_ids = self.used_client_id_keys({client_id for client_id in create_client_ids if client_id})
         seen_target_ids: set[int] = set()
+        dependents = self.dependents(
+            [item.target_id for item in inputs if item.action == Action.DELETE and item.target_id in instances],
+        )
 
         for item in inputs:
             if item.action == Action.CREATE:
@@ -270,6 +285,11 @@ class ChangeHandler:
             before = self.snapshot(instance)
 
             if item.action == Action.DELETE:
+                if item.target_id in dependents:
+                    errors.append(
+                        BatchError(item.index, "id", [self.delete_blocked_message(dependents[item.target_id])]),
+                    )
+                    continue
                 built.append(BuiltItem(input=item, instance=instance, before=before, after=None))
                 continue
 
