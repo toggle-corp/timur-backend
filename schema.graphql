@@ -711,6 +711,7 @@ type DeadlineType implements UserResourceTypeMixin {
   startDate: Date!
   endDate: Date!
   isExternal: Boolean!
+  clientId: ID!
   projectId: ID!
   contractId: ID
   name: String!
@@ -758,6 +759,7 @@ type EventType implements UserResourceTypeMixin {
   id: ID!
   startDate: Date!
   endDate: Date!
+  clientId: ID!
   name: String!
   type: EventTypeEnum!
   typeDisplay: String!
@@ -1070,6 +1072,7 @@ type QuoteType implements UserResourceTypeMixin {
   createdBy: UserType!
   modifiedBy: UserType!
   id: ID!
+  clientId: ID!
   text: String!
   author: String!
 }

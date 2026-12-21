@@ -10,6 +10,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.user.models import User
 from main.caches import CacheKey
+from utils.ulid import generate_ulid, validate_ulid
 
 
 # -- Abstracts
@@ -36,6 +37,23 @@ class UserResource(models.Model):
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]
         abstract = True
         ordering = ["-id"]
+
+
+def client_id_field() -> models.CharField:
+    """
+    A ULID that clients use to match the records they create. Generated when not set
+    """
+    return models.CharField(
+        max_length=26,
+        unique=True,
+        default=generate_ulid,
+        validators=[validate_ulid],
+        help_text=_("ULID. Clients use it to match the records they create"),
+    )
+
+
+def client_id_not_blank_constraint(app_label: str, model_name: str) -> models.CheckConstraint:
+    return models.CheckConstraint(check=~models.Q(client_id=""), name=f"{app_label}_{model_name}_client_id_not_blank")
 
 
 NotArchivedFilterIndex = models.Index(
@@ -76,10 +94,14 @@ class Event(UserResource):
 
     start_date = models.DateField()
     end_date = models.DateField()
+    client_id = client_id_field()
 
     # type hints
     get_type_display: typing.Callable[..., str]
     get_google_calendar_sync_status_display: typing.Callable[..., str]
+
+    class Meta(UserResource.Meta):
+        constraints = [client_id_not_blank_constraint("common", "event")]
 
     @typing.override
     def __str__(self):

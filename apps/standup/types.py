@@ -26,6 +26,7 @@ from utils.strawberry.types import string_field
 @strawberry_django.type(Quote)
 class QuoteType(UserResourceTypeMixin):
     id: strawberry.ID
+    client_id: strawberry.ID
 
     text = string_field(Quote.text)
     author = string_field(Quote.author)

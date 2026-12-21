@@ -7,31 +7,13 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from apps.api_token.models import ApiToken
-from apps.common.models import NotArchivedFilterIndex, UserResource
+from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
 from apps.project.models import Project
 from apps.user.models import User
-from utils.ulid import generate_ulid, validate_ulid
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
 MANAGE_TASKS_PERM = "track.manage_tasks"
 MANAGE_CONTRACTS_PERM = "track.manage_contracts"
-
-
-def client_id_field() -> models.CharField:
-    """
-    A ULID that clients use to match the records they create. Generated when not set
-    """
-    return models.CharField(
-        max_length=26,
-        unique=True,
-        default=generate_ulid,
-        validators=[validate_ulid],
-        help_text=_("ULID. Clients use it to match the records they create"),
-    )
-
-
-def client_id_not_blank_constraint(model_name: str) -> models.CheckConstraint:
-    return models.CheckConstraint(check=~models.Q(client_id=""), name=f"track_{model_name}_client_id_not_blank")
 
 
 # TODO: Move this to project?
@@ -48,7 +30,7 @@ class Contract(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
-        constraints = [client_id_not_blank_constraint("contract")]
+        constraints = [client_id_not_blank_constraint("track", "contract")]
         permissions = [
             ("manage_contracts", _("Can plan and apply bulk contract changes through the API")),
         ]
@@ -71,7 +53,7 @@ class Task(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
-        constraints = [client_id_not_blank_constraint("task")]
+        constraints = [client_id_not_blank_constraint("track", "task")]
         permissions = [
             ("manage_tasks", _("Can plan and apply bulk task changes through the API")),
         ]

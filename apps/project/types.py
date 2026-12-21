@@ -44,6 +44,7 @@ class DeadlineType(UserResourceTypeMixin):
     start_date: strawberry.auto
     end_date: strawberry.auto
     is_external: strawberry.auto
+    client_id: strawberry.ID
 
     name = string_field(Deadline.name)
     project_id: strawberry.ID

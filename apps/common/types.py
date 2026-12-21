@@ -52,6 +52,7 @@ class EventType(UserResourceTypeMixin):
     id: strawberry.ID
     start_date: strawberry.auto
     end_date: strawberry.auto
+    client_id: strawberry.ID
     name = string_field(Event.name)
 
     type = enum_field(Event.type)

@@ -1,9 +1,11 @@
 import typing
 
 from django.contrib import admin
+from django.contrib.admin.widgets import AdminTextInputWidget
 from django.db import models
 from django.http import HttpRequest
 from django.utils.html import format_html
+from django.utils.translation import gettext
 from djangoql.admin import DjangoQLSearchMixin
 from reversion.admin import VersionAdmin as OgVersionAdmin
 
@@ -16,6 +18,45 @@ DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 # -- Abstracts
 class VersionAdmin(OgVersionAdmin):
     history_latest_first = True
+
+
+class ClientIdWidget(AdminTextInputWidget):
+    """
+    Text input with a button that fills it with a new ULID
+    """
+
+    class Media:
+        css = {"all": ("css/admin-client-id.css",)}
+        js = ("js/admin-client-id.js",)
+
+    @typing.override
+    def render(self, name, value, attrs=None, renderer=None):
+        html = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<span class="client-id-widget">{}'
+            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
+            html,
+            (attrs or {}).get("id", ""),
+            gettext("Generate ULID"),
+        )
+
+
+class ClientIdAdminMixin:
+    """
+    Shows client_id with a button that generates a ULID, read only once the record exists
+    """
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "client_id":
+            kwargs["widget"] = ClientIdWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)  # type: ignore[reportAttributeAccessIssue]
+
+    def get_readonly_fields(self, request: HttpRequest, obj=None) -> list[str]:
+        readonly_fields = list(super().get_readonly_fields(request, obj))  # type: ignore[reportAttributeAccessIssue]
+        if obj is None:
+            return readonly_fields
+        # Clients match their records by client id, so it stays fixed once the record exists
+        return [*readonly_fields, "client_id"]
 
 
 class PreventDeleteAdminMixin:
@@ -108,7 +149,7 @@ def sync_with_google_calendar(modeladmin, request, queryset):
 
 
 @admin.register(Event)
-class EventAdmin(VersionAdmin, UserResourceAdmin):
+class EventAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
     list_display = ("name", "type", "start_date", "end_date")
     list_filter = ("type", "google_calendar_sync_status")

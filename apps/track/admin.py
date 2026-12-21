@@ -4,58 +4,17 @@ import reversion
 from admin_auto_filters.filters import AutocompleteFilterFactory
 from django import forms
 from django.contrib import admin, messages
-from django.contrib.admin.widgets import AdminTextInputWidget
 from django.db import models, transaction
 from django.http import HttpRequest
-from django.utils.html import format_html
-from django.utils.translation import gettext, ngettext
+from django.utils.translation import ngettext
 from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
-from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
+from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.slack_availability.admin import SuperuserOnlyAdminMixin
 from utils.ulid import validate_ulid
 
 from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
-
-
-class ClientIdWidget(AdminTextInputWidget):
-    """
-    Text input with a button that fills it with a new ULID
-    """
-
-    class Media:
-        css = {"all": ("css/admin-client-id.css",)}
-        js = ("js/admin-client-id.js",)
-
-    @typing.override
-    def render(self, name, value, attrs=None, renderer=None):
-        html = super().render(name, value, attrs, renderer)
-        return format_html(
-            '<span class="client-id-widget">{}'
-            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
-            html,
-            (attrs or {}).get("id", ""),
-            gettext("Generate ULID"),
-        )
-
-
-class ClientIdAdminMixin:
-    """
-    Shows client_id with a button that generates a ULID, read only once the record exists
-    """
-
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == "client_id":
-            kwargs["widget"] = ClientIdWidget
-        return super().formfield_for_dbfield(db_field, request, **kwargs)  # type: ignore[reportAttributeAccessIssue]
-
-    def get_readonly_fields(self, request: HttpRequest, obj=None) -> list[str]:
-        readonly_fields = list(super().get_readonly_fields(request, obj))  # type: ignore[reportAttributeAccessIssue]
-        if obj is None:
-            return readonly_fields
-        # Clients match their records by client id, so it stays fixed once the record exists
-        return [*readonly_fields, "client_id"]
 
 
 class ContractTaskInline(UserResourceTabularInline):
