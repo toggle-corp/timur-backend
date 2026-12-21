@@ -99,8 +99,12 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
 | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
+| `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
+| `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
+| `quote:read` | Stand-up quotes (`quotes`, `QuoteType`) |
+| `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
 | `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType` |
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
@@ -113,13 +117,16 @@ Some scopes only work when the token's user has a permission (superusers have th
 | `time_entry:read`, `time_entry:write`, `leave:read` | `track.manage_all_time_entries` | "Only users who can manage all time entries can access this" |
 | `task:write` | `track.manage_tasks` | "Only users who can manage tasks can access this" |
 | `contract:write` | `track.manage_contracts` | "Only users who can manage contracts can access this" |
-| `change_audit:read` | Any of the three | "Only users who can manage all time entries, tasks or contracts can access this" |
+| `deadline:write` | `project.manage_deadlines` | "Only users who can manage deadlines can access this" |
+| `event:write` | `common.manage_events` | "Only users who can manage events can access this" |
+| `quote:write` | `standup.manage_quotes` | "Only users who can manage quotes can access this" |
+| `change_audit:read` | Any of the six | "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" |
 
-`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of `time_entry:write`, `task:write` and `contract:write` gets `missing scope: one of contract:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
+`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of the six write scopes gets `missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
 
 `leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 
-- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). `task:write` and `contract:write` include `project:read`. Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
+- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). `task:write`, `contract:write` and `deadline:write` include `project:read`. Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.
@@ -127,7 +134,7 @@ Some scopes only work when the token's user has a permission (superusers have th
 - Session only (token requests get an error):
   - token management: `myApiTokens`, `createApiToken`, `revokeApiToken`
   - session: `public.login`, `public.logout`, `me.loginExpire`
-  - daily standup: `dailyStandup` and all standup types
+  - daily standup: `dailyStandup` and all standup types except `QuoteType`, which `quote:read` covers
 - Session requests have no scope checks.
 
 ### Enforcement
