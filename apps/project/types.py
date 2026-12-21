@@ -44,9 +44,11 @@ class DeadlineType(UserResourceTypeMixin):
     start_date: strawberry.auto
     end_date: strawberry.auto
     is_external: strawberry.auto
+    is_archived: strawberry.auto
     client_id: strawberry.ID
 
     name = string_field(Deadline.name)
+    description = string_field(Deadline.description)
     project_id: strawberry.ID
     contract_id: strawberry.ID | None
 

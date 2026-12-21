@@ -8,6 +8,8 @@ from django.utils.translation import gettext_lazy as _
 from apps.common.models import UserResource, client_id_field, client_id_not_blank_constraint
 from apps.user.models import User
 
+MANAGE_QUOTES_PERM = "standup.manage_quotes"
+
 
 class Quote(UserResource):
     text = models.TextField()
@@ -21,6 +23,9 @@ class Quote(UserResource):
 
     class Meta(UserResource.Meta):
         constraints = [client_id_not_blank_constraint("standup", "quote")]
+        permissions = [
+            ("manage_quotes", _("Can plan and apply bulk quote changes through the API")),
+        ]
 
     @classmethod
     def get_random(cls, track_last_viewed=False) -> typing.Self | None:

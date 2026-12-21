@@ -2,7 +2,10 @@ import typing
 
 from rest_framework import serializers
 
+from apps.common.models import Event
 from apps.common.serializers import TempClientIdMixin
+from apps.project.models import Deadline
+from apps.standup.models import Quote
 from apps.user.models import User
 from utils.strawberry.serializers import (
     CustomCharField,
@@ -193,4 +196,148 @@ class ContractBatchUpdateSerializer(serializers.ModelSerializer):
         extra_kwargs = {
             "name": {"required": False},
             "project": {"required": False},
+        }
+
+
+class DeadlineBatchCreateSerializer(serializers.ModelSerializer):
+    """
+    A deadline that a batch creates. Only used to validate: the batch writes the deadline.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Deadline
+        fields = (
+            "name",
+            "description",
+            "project",
+            "contract",
+            "is_external",
+            "start_date",
+            "end_date",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class DeadlineBatchUpdateSerializer(serializers.ModelSerializer):
+    """
+    Changes a batch makes to an existing deadline. The client id can't change.
+    Only used to validate: the batch writes the deadline.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Deadline
+        fields = (
+            "id",
+            "name",
+            "description",
+            "project",
+            "contract",
+            "is_external",
+            "start_date",
+            "end_date",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "project": {"required": False},
+            "start_date": {"required": False},
+            "end_date": {"required": False},
+        }
+
+
+class EventBatchCreateSerializer(serializers.ModelSerializer):
+    """
+    An event that a batch creates. Only used to validate: the batch writes the event.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Event
+        fields = (
+            "name",
+            "description",
+            "type",
+            "start_date",
+            "end_date",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class EventBatchUpdateSerializer(serializers.ModelSerializer):
+    """
+    Changes a batch makes to an existing event. The client id can't change.
+    Only used to validate: the batch writes the event.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Event
+        fields = (
+            "id",
+            "name",
+            "description",
+            "type",
+            "start_date",
+            "end_date",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "start_date": {"required": False},
+            "end_date": {"required": False},
+        }
+
+
+class QuoteBatchCreateSerializer(serializers.ModelSerializer):
+    """
+    A quote that a batch creates. Only used to validate: the batch writes the quote.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Quote
+        fields = (
+            "text",
+            "author",
+            "auto_select",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class QuoteBatchUpdateSerializer(serializers.ModelSerializer):
+    """
+    Changes a batch makes to an existing quote. The client id can't change.
+    Only used to validate: the batch writes the quote.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Quote
+        fields = (
+            "id",
+            "text",
+            "author",
+            "auto_select",
+        )
+        extra_kwargs = {
+            "text": {"required": False},
+            "author": {"required": False},
         }

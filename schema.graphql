@@ -19,8 +19,12 @@ enum ApiTokenScopeEnum {
   PROJECT_READ
   TASK_WRITE
   CONTRACT_WRITE
+  DEADLINE_WRITE
   USER_READ
   EVENT_READ
+  EVENT_WRITE
+  QUOTE_READ
+  QUOTE_WRITE
   TIME_ENTRY_READ
   TIME_ENTRY_WRITE
   CHANGE_AUDIT_READ
@@ -265,6 +269,9 @@ enum ChangeBatchKindEnum {
   TIME_ENTRY
   TASK
   CONTRACT
+  DEADLINE
+  EVENT
+  QUOTE
 }
 
 type ChangeBatchMutationResponseType {
@@ -692,6 +699,50 @@ input DatetimeRangeLookup {
   end: DateTime = null
 }
 
+input DeadlineBatchCreateInput {
+  name: String!
+  project: ID!
+  startDate: Date!
+  endDate: Date!
+  clientId: ID!
+  description: String
+  contract: ID
+  isExternal: Boolean
+}
+
+"""
+One change. Set exactly one of create, update, delete, restore, archive or unarchive.
+"""
+input DeadlineBatchItemInput @oneOf {
+  create: DeadlineBatchCreateInput
+  update: DeadlineBatchUpdateInput
+  delete: ChangeBatchTargetInput
+  restore: ChangeBatchRestoreInput
+  archive: ChangeBatchTargetInput
+  unarchive: ChangeBatchTargetInput
+}
+
+input DeadlineBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [DeadlineBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input DeadlineBatchUpdateInput {
+  id: ID!
+  name: String
+  description: String
+  project: ID
+  contract: ID
+  isExternal: Boolean
+  startDate: Date
+  endDate: Date
+}
+
 input DeadlineFilter {
   id: IDBaseFilterLookup
   endDate: DateDateFilterLookup
@@ -711,10 +762,12 @@ type DeadlineType implements UserResourceTypeMixin {
   startDate: Date!
   endDate: Date!
   isExternal: Boolean!
+  isArchived: Boolean!
   clientId: ID!
   projectId: ID!
   contractId: ID
   name: String!
+  description: String
   displayName: String!
   totalDays: Int!
   usedDays: Int!
@@ -731,6 +784,42 @@ type DjangoImageType {
 
 input DjangoModelFilterInput {
   pk: ID!
+}
+
+input EventBatchCreateInput {
+  name: String!
+  startDate: Date!
+  endDate: Date!
+  clientId: ID!
+  description: String
+  type: EventTypeEnum
+}
+
+"""One change. Set exactly one of create, update, delete or restore."""
+input EventBatchItemInput @oneOf {
+  create: EventBatchCreateInput
+  update: EventBatchUpdateInput
+  delete: ChangeBatchTargetInput
+  restore: ChangeBatchRestoreInput
+}
+
+input EventBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [EventBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input EventBatchUpdateInput {
+  id: ID!
+  name: String
+  description: String
+  type: EventTypeEnum
+  startDate: Date
+  endDate: Date
 }
 
 input EventFilter {
@@ -761,6 +850,7 @@ type EventType implements UserResourceTypeMixin {
   endDate: Date!
   clientId: ID!
   name: String!
+  description: String
   type: EventTypeEnum!
   typeDisplay: String!
   dates: [Date!]!
@@ -915,6 +1005,17 @@ type PrivateMutation {
   """Validate changes to contracts and store them as a planned batch"""
   planContractBatch(data: ContractBatchPlanInput!): ChangeBatchMutationResponseType!
 
+  """Validate changes to deadlines and store them as a planned batch"""
+  planDeadlineBatch(data: DeadlineBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """
+  Validate changes to events and holidays and store them as a planned batch
+  """
+  planEventBatch(data: EventBatchPlanInput!): ChangeBatchMutationResponseType!
+
+  """Validate changes to stand-up quotes and store them as a planned batch"""
+  planQuoteBatch(data: QuoteBatchPlanInput!): ChangeBatchMutationResponseType!
+
   """
   Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind.
   """
@@ -932,6 +1033,7 @@ type PrivateMutation {
 
 type PrivateQuery {
   users(filters: UserFilter, order: UserOrder, pagination: OffsetPaginationInput): UserTypeCountList!
+  quotes(filters: QuoteFilter, order: QuoteOrder, pagination: OffsetPaginationInput): QuoteTypeCountList!
   dailyStandup(date: Date!): DailyStandUpType!
   clients(filters: ClientFilter, order: ClientOrder, pagination: OffsetPaginationInput): ClientTypeCountList!
   contractors(filters: ContractorFilter, order: ContractorOrder, pagination: OffsetPaginationInput): ContractorTypeCountList!
@@ -1066,6 +1168,54 @@ type Query {
   enums: AppEnumCollection!
 }
 
+input QuoteBatchCreateInput {
+  text: String!
+  author: String!
+  clientId: ID!
+  autoSelect: Boolean
+}
+
+"""One change. Set exactly one of create, update, delete or restore."""
+input QuoteBatchItemInput @oneOf {
+  create: QuoteBatchCreateInput
+  update: QuoteBatchUpdateInput
+  delete: ChangeBatchTargetInput
+  restore: ChangeBatchRestoreInput
+}
+
+input QuoteBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [QuoteBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input QuoteBatchUpdateInput {
+  id: ID!
+  text: String
+  author: String
+  autoSelect: Boolean
+}
+
+input QuoteFilter {
+  id: IDBaseFilterLookup
+  author: StrFilterLookup
+  autoSelect: BoolBaseFilterLookup
+  AND: QuoteFilter
+  OR: QuoteFilter
+  NOT: QuoteFilter
+  DISTINCT: Boolean
+}
+
+input QuoteOrder {
+  id: Ordering
+  author: Ordering
+  lastViewed: Ordering
+}
+
 type QuoteType implements UserResourceTypeMixin {
   createdAt: DateTime!
   modifiedAt: DateTime!
@@ -1073,8 +1223,17 @@ type QuoteType implements UserResourceTypeMixin {
   modifiedBy: UserType!
   id: ID!
   clientId: ID!
+  autoSelect: Boolean!
+  lastViewed: DateTime
   text: String!
   author: String!
+}
+
+type QuoteTypeCountList {
+  limit: Int!
+  offset: Int!
+  count: Int!
+  items: [QuoteType!]!
 }
 
 input StrFilterLookup {

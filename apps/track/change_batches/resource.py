@@ -20,7 +20,7 @@ class UserResourceChangeHandler(ChangeHandler):
     client_id_unique_in_db = True
 
     @typing.override
-    def restore_snapshot(self, instance: UserResource) -> dict:
+    def restore_snapshot(self, instance) -> dict:
         return {"createdBy": str(instance.created_by_id), "createdAt": instance.created_at.isoformat()}
 
     @typing.override

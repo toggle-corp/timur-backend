@@ -1,4 +1,4 @@
-from . import contract, task, time_entry  # noqa: F401 registers the handlers
+from . import contract, deadline, event, quote, task, time_entry  # noqa: F401 registers the handlers
 from .base import (
     HANDLERS,
     BatchError,

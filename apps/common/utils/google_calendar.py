@@ -2,11 +2,13 @@ import base64
 import datetime
 import functools
 import gzip
+import hashlib
 import io
 import json
 import logging
 import typing
 
+from django.conf import settings
 from google.oauth2 import service_account
 from googleapiclient.discovery import build as google_build
 from googleapiclient.errors import HttpError as GoogleHttpError
@@ -53,6 +55,35 @@ CALENDAR_EMOJI_MAPPING = {
     (Deadline, True): "🎯",
     (Deadline, False): "📌",
 }
+
+
+GOOGLE_EVENT_GONE_STATUSES = (404, 410)
+GOOGLE_EVENT_ID_TAKEN_STATUS = 409
+
+GOOGLE_CALENDAR_EVENT_ID_PREFIX = "timur"
+GOOGLE_CALENDAR_EVENT_ID_ENVIRONMENT_LENGTH = 8
+# Google event ids use the base32hex characters `a-v` and `0-9` only
+GOOGLE_CALENDAR_EVENT_ID_KINDS: dict[type[Event] | type[Deadline], str] = {
+    Event: "event",
+    Deadline: "deadline",
+}
+
+
+def google_calendar_environment_id() -> str:
+    """
+    A short id of this environment: the start of the lowercase base32hex SHA-256 of `APP_DOMAIN`
+    """
+    digest = hashlib.sha256(settings.APP_DOMAIN.geturl().encode()).digest()
+    return base64.b32hexencode(digest).decode().lower().rstrip("=")[:GOOGLE_CALENDAR_EVENT_ID_ENVIRONMENT_LENGTH]
+
+
+def google_calendar_row_event_id(model: type[Event] | type[Deadline], pk: int) -> str:
+    """
+    The Google Calendar event id of a row, e.g. `timur0123abcddeadline42`: the same for every insert of the row, so
+    Google recognises a repeated insert. The environment id keeps apart environments that share a calendar and hold
+    the same pks, e.g. ones restored from one dump. A pk belongs to one row (a restore keeps the row's pk)
+    """
+    return f"{GOOGLE_CALENDAR_EVENT_ID_PREFIX}{google_calendar_environment_id()}{GOOGLE_CALENDAR_EVENT_ID_KINDS[model]}{pk}"
 
 
 class GoogleServiceAccount:
@@ -300,14 +331,95 @@ class GoogleCalendar:
             )
         timur_obj.save(update_fields=("google_calendar_sync_status", "google_calendar_html_link"))
 
+    def insert_remote_event(self, timur_obj: Event | Deadline) -> "CalendarEvent":
+        """
+        Create the Google Calendar event of the row, with the row's own event id, and return it. Saves nothing.
+
+        Google refuses an event id it already holds (409), also the id of a deleted event. That event is the row's: an
+        earlier insert whose answer was lost, or the event of a row deleted and restored with its pk. It is updated
+        and confirmed instead, so a repeated insert never makes a second event. An id that Google holds but no longer
+        serves gets an event with an id from Google
+        """
+        event_id = google_calendar_row_event_id(type(timur_obj), timur_obj.pk)
+        calendar_event_data = self._generate_google_calendar_event_data(timur_obj)
+        try:
+            return (
+                self.service.events()
+                .insert(
+                    calendarId=self.calendar_id,
+                    body={**calendar_event_data, "id": event_id},
+                )
+                .execute()
+            )
+        except GoogleHttpError as error:
+            if error.status_code != GOOGLE_EVENT_ID_TAKEN_STATUS:
+                raise
+        try:
+            return (
+                self.service.events()
+                .update(
+                    calendarId=self.calendar_id,
+                    eventId=event_id,
+                    body={**calendar_event_data, "id": event_id, "status": "confirmed"},
+                )
+                .execute()
+            )
+        except GoogleHttpError as error:
+            if error.status_code not in GOOGLE_EVENT_GONE_STATUSES:
+                raise
+        logger.warning("Google calendar event %s is taken but gone, creating one with an id from Google", event_id)
+        return (
+            self.service.events()
+            .insert(
+                calendarId=self.calendar_id,
+                body=calendar_event_data,
+            )
+            .execute()
+        )
+
+    def update_remote_event(self, timur_obj: Event | Deadline) -> "CalendarEvent | None":
+        """
+        Update the row's Google Calendar event and return it, or None when the event is gone: deleted or cancelled in
+        the calendar. Saves nothing
+        """
+        try:
+            calendar_event_data = (
+                self.service.events()
+                .get(
+                    calendarId=self.calendar_id,
+                    eventId=timur_obj.google_calendar_event_id,
+                )
+                .execute()
+            )
+            calendar_event_data.update(self._generate_google_calendar_event_data(timur_obj))
+            updated_event = (
+                self.service.events()
+                .update(
+                    calendarId=self.calendar_id,
+                    eventId=timur_obj.google_calendar_event_id,
+                    body=calendar_event_data,
+                )
+                .execute()
+            )
+        except GoogleHttpError as error:
+            if error.status_code in GOOGLE_EVENT_GONE_STATUSES:
+                return None
+            raise
+        if updated_event.get("status") == "cancelled":
+            return None
+        return updated_event
+
+    def delete_event_by_id(self, google_calendar_event_id: str):
+        self.service.events().delete(
+            calendarId=self.calendar_id,
+            eventId=google_calendar_event_id,
+        ).execute()
+        logger.info("Event with ID '%s' has been deleted", google_calendar_event_id)
+
     # Delete an event from Google Calendar
     def delete_event(self, timur_obj: Event | Deadline):
         try:
-            self.service.events().delete(
-                calendarId=self.calendar_id,
-                eventId=timur_obj.google_calendar_event_id,
-            ).execute()
-            logger.info("Event with ID '%s' has been deleted", timur_obj.google_calendar_event_id)
+            self.delete_event_by_id(timur_obj.google_calendar_event_id)  # type: ignore[reportArgumentType]
             timur_obj.google_calendar_event_id = None
             timur_obj.save(update_fields=("google_calendar_event_id",))
         except GoogleHttpError:

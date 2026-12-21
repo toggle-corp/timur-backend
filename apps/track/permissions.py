@@ -1,14 +1,30 @@
 from strawberry_django.permissions import HasPerm
 
+from apps.common.models import MANAGE_EVENTS_PERM
+from apps.project.models import MANAGE_DEADLINES_PERM
+from apps.standup.models import MANAGE_QUOTES_PERM
+
 from .models import MANAGE_ALL_TIME_ENTRIES_PERM, MANAGE_CONTRACTS_PERM, MANAGE_TASKS_PERM
 
 TIME_ENTRY_PERMISSION_MESSAGE = "Only users who can manage all time entries can access this"
 TASK_PERMISSION_MESSAGE = "Only users who can manage tasks can access this"
 CONTRACT_PERMISSION_MESSAGE = "Only users who can manage contracts can access this"
-CHANGE_BATCH_PERMISSION_MESSAGE = "Only users who can manage all time entries, tasks or contracts can access this"
+DEADLINE_PERMISSION_MESSAGE = "Only users who can manage deadlines can access this"
+EVENT_PERMISSION_MESSAGE = "Only users who can manage events can access this"
+QUOTE_PERMISSION_MESSAGE = "Only users who can manage quotes can access this"
+CHANGE_BATCH_PERMISSION_MESSAGE = (
+    "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this"
+)
 
 # Permissions that let a user plan, apply and read change batches, one per kind
-CHANGE_BATCH_PERMS = [MANAGE_ALL_TIME_ENTRIES_PERM, MANAGE_TASKS_PERM, MANAGE_CONTRACTS_PERM]
+CHANGE_BATCH_PERMS = [
+    MANAGE_ALL_TIME_ENTRIES_PERM,
+    MANAGE_TASKS_PERM,
+    MANAGE_CONTRACTS_PERM,
+    MANAGE_DEADLINES_PERM,
+    MANAGE_EVENTS_PERM,
+    MANAGE_QUOTES_PERM,
+]
 
 
 def _managers_only(perms: str | list[str], message: str) -> HasPerm:
@@ -35,6 +51,18 @@ def task_managers_only() -> HasPerm:
 
 def contract_managers_only() -> HasPerm:
     return _managers_only(MANAGE_CONTRACTS_PERM, CONTRACT_PERMISSION_MESSAGE)
+
+
+def deadline_managers_only() -> HasPerm:
+    return _managers_only(MANAGE_DEADLINES_PERM, DEADLINE_PERMISSION_MESSAGE)
+
+
+def event_managers_only() -> HasPerm:
+    return _managers_only(MANAGE_EVENTS_PERM, EVENT_PERMISSION_MESSAGE)
+
+
+def quote_managers_only() -> HasPerm:
+    return _managers_only(MANAGE_QUOTES_PERM, QUOTE_PERMISSION_MESSAGE)
 
 
 def change_batch_managers_only() -> HasPerm:

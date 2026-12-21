@@ -175,6 +175,9 @@ class ChangeBatch(models.Model):
         TIME_ENTRY = 1, _("Time entry")
         TASK = 2, _("Task")
         CONTRACT = 3, _("Contract")
+        DEADLINE = 4, _("Deadline")
+        EVENT = 5, _("Event")
+        QUOTE = 6, _("Quote")
 
     class State(models.IntegerChoices):
         PLANNED = 1, _("Planned")

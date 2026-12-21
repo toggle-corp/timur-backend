@@ -173,6 +173,8 @@ class ChangeHandler:
     """A database constraint keeps client ids unique, so a create can fail on a concurrent write"""
     restore_serializer_class: typing.ClassVar[type[serializers.Serializer] | None] = None
     """Serializer that checks the values of a restore. The create serializer when not set"""
+    save_kwargs: typing.ClassVar[dict[str, typing.Any]] = {}
+    """Extra arguments of the model's `save()`"""
 
     def has_permission(self, user: User) -> bool:
         return user.is_superuser or user.has_perm(self.permission)
@@ -233,7 +235,7 @@ class ChangeHandler:
         """
 
     def save(self, instance, action: int, actor: User):
-        instance.save(force_insert=action == Action.RESTORE)
+        instance.save(force_insert=action == Action.RESTORE, **self.save_kwargs)
 
     def delete_rows(self, target_ids: list[int]):
         """

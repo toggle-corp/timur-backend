@@ -6,6 +6,8 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
 
+MANAGE_DEADLINES_PERM = "project.manage_deadlines"
+
 
 class Client(UserResource):
     name = models.CharField(max_length=225)
@@ -103,6 +105,9 @@ class Deadline(UserResource):
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
         constraints = [client_id_not_blank_constraint("project", "deadline")]
+        permissions = [
+            ("manage_deadlines", _("Can plan and apply bulk deadline changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):
