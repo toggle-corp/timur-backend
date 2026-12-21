@@ -90,7 +90,8 @@ class PrivateQuery:
 
     @strawberry_django.field(
         description=(
-            "Items of the change batches of all users, of the kinds the user can manage. Superusers see every kind."
+            "Items of the change batches of all users, of the kinds the user can manage, by the item's own kind:"
+            " a follow-on item can be of another kind than its batch. Superusers see every kind."
             " Only users who can manage at least one kind."
         ),
         extensions=[change_batch_managers_only()],
@@ -104,7 +105,7 @@ class PrivateQuery:
         pagination: OffsetPaginationInput | None = strawberry.UNSET,
     ) -> CountList[ChangeBatchItemType]:
         kinds = await sync_to_async(managed_kinds)(typing.cast("User", info.context.request.user))
-        queryset = ChangeBatchItem.objects.filter(batch__kind__in=kinds)
+        queryset = ChangeBatchItem.objects.filter(kind__in=kinds)
         return get_count_list(ChangeBatchItemType, queryset, info, filters=filters, order=order, pagination=pagination)
 
     @strawberry_django.field(

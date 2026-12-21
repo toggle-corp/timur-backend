@@ -278,6 +278,7 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
         delete_item = ChangeBatchItem.objects.create(
             batch=batch,
             index=0,
+            kind=Kind.TASK,
             action=Action.DELETE,
             target_id=self.task_2.pk,
             before=values,

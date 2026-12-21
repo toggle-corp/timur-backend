@@ -147,7 +147,14 @@ class ChangeBatchItemType:
     restores_item_id: strawberry.ID | None = strawberry_django.field(
         description="For a restore item: the delete item whose record it re-creates.",
     )
+    caused_by_item_id: strawberry.ID | None = strawberry_django.field(
+        description=(
+            "For a follow-on item: the item of the batch whose change causes this one, e.g. the contract item that"
+            " moves the deadline with its contract."
+        ),
+    )
 
+    kind = enum_field(ChangeBatchItem.kind)
     action = enum_field(ChangeBatchItem.action)
     action_display = enum_display_field(ChangeBatchItem.action)
 
@@ -216,7 +223,7 @@ class ChangeBatchType:
     async def actor(self, root: ChangeBatch, info: Info) -> UserType:
         return await info.context.dl.user.load_user.load(root.actor_id)
 
-    @strawberry_django.field(description="Number of items in the batch")
+    @strawberry_django.field(description="Number of items in the batch, follow-on items included")
     async def item_count(self, root: ChangeBatch, info: Info) -> int:
         return await info.context.dl.track.load_change_batch_item_count.load(root.pk)
 
@@ -224,7 +231,12 @@ class ChangeBatchType:
 @type_scope(ScopeTag.NO_SCOPE)
 @strawberry_django.type(ChangeBatch, description="A batch with all its items, returned by the batch mutations")
 class ChangeBatchWithItemsType(ChangeBatchType):
-    @strawberry_django.field(description=f"All items of the batch (at most {ChangeBatch.MAX_ITEMS})")
+    @strawberry_django.field(
+        description=(
+            f"All items of the batch: at most {ChangeBatch.MAX_ITEMS} items of the batch's kind, then at most"
+            f" {ChangeBatch.MAX_FOLLOW_ON_ITEMS} follow-on items"
+        ),
+    )
     async def items(self, root: ChangeBatch, info: Info) -> list[ChangeBatchItemType]:
         return await info.context.dl.track.load_change_batch_items.load(root.pk)
 

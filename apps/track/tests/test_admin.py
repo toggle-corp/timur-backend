@@ -221,6 +221,7 @@ class TestChangeBatchAdmin(TestCase):
         ChangeBatchItem.objects.create(
             batch=self.batch,
             index=0,
+            kind=ChangeBatch.Kind.TIME_ENTRY,
             action=ChangeBatchItem.Action.CREATE,
             user=user,
             after={"task": str(task.pk)},
@@ -250,6 +251,7 @@ class TestChangeBatchAdmin(TestCase):
             ChangeBatchItem.objects.create(
                 batch=self.batch,
                 index=index,
+                kind=ChangeBatch.Kind.TIME_ENTRY,
                 action=ChangeBatchItem.Action.DELETE,
                 target_id=index,
                 user=item_user,

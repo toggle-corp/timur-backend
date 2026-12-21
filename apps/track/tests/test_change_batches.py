@@ -898,6 +898,7 @@ class TestChangeBatchVisibility(ChangeBatchTestCase):
             ChangeBatchItem.objects.create(
                 batch=batch,
                 index=0,
+                kind=kind,
                 action=ChangeBatchItem.Action.ARCHIVE,
                 target_id=self.task.pk if kind == Kind.TASK else self.contract.pk,
                 user=self.user if kind == Kind.TIME_ENTRY else None,

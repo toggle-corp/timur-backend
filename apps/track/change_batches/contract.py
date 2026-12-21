@@ -1,19 +1,32 @@
 """
 Bulk changes to contracts, for users who can manage contracts.
+
+A contract that moves to another project takes its deadlines, archived ones included, along: each moved deadline is
+a follow-on item of the contract's item, of kind deadline. Moving deadlines needs the permission and the token scope
+of deadline batches.
 """
 
+import collections
 import typing
 
 from django.db import models
+from django.http import HttpRequest
 
 from apps.api_token.scopes import ApiTokenScope
-from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, Contract, TimeEntry
+from apps.project.models import Deadline
+from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, ChangeBatchItem, Contract, TimeEntry
 from apps.track.permissions import CONTRACT_PERMISSION_MESSAGE
 from apps.track.serializers import ContractBatchCreateSerializer, ContractBatchUpdateSerializer
+from apps.user.models import User
 
 from .archivable import ArchivableChangeHandler
-from .base import register
+from .base import NON_FIELD, Action, BatchApplyFailedError, BatchError, BuiltItem, FollowOnItem, ItemInput, register
+from .deadline import deadline_handler
 from .dependents import Dependents, merge_dependents
+
+
+def _deadlines_label(count: int) -> str:
+    return "1 deadline" if count == 1 else f"{count} deadlines"
 
 
 class ContractChangeHandler(ArchivableChangeHandler):
@@ -65,6 +78,134 @@ class ContractChangeHandler(ArchivableChangeHandler):
             super().dependents(target_ids),
             {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts},
         )
+
+    @staticmethod
+    def moves(built: list[BuiltItem]) -> dict[int, BuiltItem]:
+        """
+        The items that move a contract to another project, by contract id
+        """
+        return {
+            item.instance.pk: item
+            for item in built
+            if item.before is not None and item.after is not None and item.before["project"] != item.after["project"]
+        }
+
+    @typing.override
+    def plan_follow_ons(self, built: list[BuiltItem], request: HttpRequest) -> tuple[list[FollowOnItem], list[BatchError]]:
+        """
+        An update of each deadline of a moved contract, to the contract's new project
+        """
+        moves = self.moves(built)
+        deadlines_by_contract: dict[int, list[Deadline]] = collections.defaultdict(list)
+        for deadline in Deadline.objects.filter(contract__in=list(moves)).order_by("pk"):
+            deadlines_by_contract[typing.cast("int", deadline.contract_id)].append(deadline)
+        if not deadlines_by_contract:
+            return [], []
+
+        total = sum(len(deadlines) for deadlines in deadlines_by_contract.values())
+        if total > ChangeBatch.MAX_FOLLOW_ON_ITEMS:
+            return [], [
+                BatchError(
+                    None,
+                    "items",
+                    [
+                        f"The moved contracts have {total} deadlines, which move with them. A batch can move at most"
+                        f" {ChangeBatch.MAX_FOLLOW_ON_ITEMS} deadlines with its contracts.",
+                    ],
+                ),
+            ]
+
+        missing = None
+        if not deadline_handler.has_permission(typing.cast("User", request.user)):
+            missing = "the permission to manage deadlines"
+        elif not deadline_handler.has_write_scope(request):
+            missing = f"the {deadline_handler.write_scope.value} scope"
+        follow_ons: list[FollowOnItem] = []
+        errors: list[BatchError] = []
+        for contract_id, item in moves.items():
+            deadlines = deadlines_by_contract.get(contract_id, [])
+            if not deadlines:
+                continue
+            if missing is not None:
+                errors.append(
+                    BatchError(
+                        item.input.index,
+                        "project",
+                        [f"Moving the contract also moves its {_deadlines_label(len(deadlines))}. That needs {missing}."],
+                    ),
+                )
+                continue
+            assert item.after is not None
+            for deadline in deadlines:
+                before = deadline_handler.snapshot(deadline)
+                follow_ons.append(
+                    FollowOnItem(
+                        caused_by_index=item.input.index,
+                        kind=deadline_handler.kind,
+                        action=Action.UPDATE,
+                        target_id=deadline.pk,
+                        before=before,
+                        after={**before, "project": item.after["project"]},
+                    ),
+                )
+        return follow_ons, errors
+
+    @typing.override
+    def apply_follow_ons(self, built: list[BuiltItem], follow_on_items: list[ChangeBatchItem], actor: User):
+        """
+        Lock the deadlines of the moved contracts and those of the follow-on items, in id order, after the contracts.
+        The batch fails when the deadlines of a moved contract are not those of the follow-on items, or one of them
+        changed since planning
+        """
+        moves = self.moves(built)
+        recorded_ids = [typing.cast("int", item.target_id) for item in follow_on_items]
+        deadlines = {
+            deadline.pk: deadline
+            for deadline in Deadline.objects.select_for_update(of=("self",))
+            .filter(models.Q(pk__in=recorded_ids) | models.Q(contract__in=list(moves)))
+            .order_by("pk")
+        }
+
+        errors: list[BatchError] = []
+        for item in follow_on_items:
+            assert item.before is not None
+            deadline = deadlines.get(typing.cast("int", item.target_id))
+            if deadline is None:
+                errors.append(BatchError(item.index, "id", ["The deadline was deleted after the batch was planned."]))
+            elif deadline_handler.is_stale(deadline, item.before):
+                errors.append(BatchError(item.index, "id", ["The deadline changed after the batch was planned."]))
+        recorded = set(recorded_ids)
+        added_to = {
+            typing.cast("int", deadline.contract_id)
+            for deadline in deadlines.values()
+            if deadline.contract_id in moves and deadline.pk not in recorded
+        }
+        errors.extend(
+            BatchError(
+                moves[contract_id].input.index,
+                NON_FIELD,
+                ["A deadline was added to the contract after the batch was planned."],
+            )
+            for contract_id in sorted(added_to)
+        )
+        if errors:
+            raise BatchApplyFailedError(sorted(errors, key=lambda error: typing.cast("int", error.index)))
+
+        moved: list[BuiltItem] = []
+        for item in follow_on_items:
+            assert item.after is not None
+            deadline = deadlines[typing.cast("int", item.target_id)]
+            deadline.project_id = int(item.after["project"])
+            moved.append(
+                BuiltItem(
+                    input=ItemInput(index=item.index, action=Action.UPDATE, target_id=item.target_id),
+                    instance=deadline,
+                    before=item.before,
+                    after=item.after,
+                ),
+            )
+        # Saves the deadlines with a pending sync, and syncs them with Google Calendar after the commit
+        deadline_handler.write(moved, follow_on_items, actor)
 
 
 contract_handler = register(ContractChangeHandler())

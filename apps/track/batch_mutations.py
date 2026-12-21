@@ -17,7 +17,7 @@ from .change_batches.event import event_handler
 from .change_batches.quote import quote_handler
 from .change_batches.task import task_handler
 from .change_batches.time_entry import time_entry_handler
-from .models import ChangeBatch
+from .models import ChangeBatch, ChangeBatchItem
 from .permissions import (
     change_batch_managers_only,
     contract_managers_only,
@@ -242,6 +242,28 @@ async def _get_batch_handler(id: strawberry.ID, info: Info) -> tuple[int | None,
     return batch_id, handler
 
 
+def _get_follow_on_kinds(batch_id: int, kind: int) -> list[int]:
+    return list(
+        ChangeBatchItem.objects.filter(batch=batch_id)
+        .exclude(kind=kind)
+        .values_list("kind", flat=True)
+        .distinct()
+        .order_by("kind"),
+    )
+
+
+async def _check_follow_on_kinds(batch_id: int, handler: ChangeHandler, info: Info):
+    """
+    The user's permission and the token's scope for the kinds of the batch's follow-on items, as for the batch's kind
+    """
+    user = typing.cast("User", info.context.request.user)
+    for kind in await sync_to_async(_get_follow_on_kinds)(batch_id, handler.kind):
+        follow_on_handler = get_handler(kind)
+        if not await sync_to_async(follow_on_handler.has_permission)(user):
+            raise PermissionDenied(follow_on_handler.permission_message)
+        check_token_scopes(info, follow_on_handler.write_scope)
+
+
 @strawberry.type
 class PrivateMutation:
     @strawberry.mutation(
@@ -295,7 +317,8 @@ class PrivateMutation:
     @strawberry.mutation(
         description=(
             "Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it."
-            " Needs the permission and, for tokens, the write scope of the batch's kind."
+            " Needs the permission and, for tokens, the write scope of the batch's kind, and of the kinds of its"
+            " follow-on items."
         ),
         extensions=[change_batch_managers_only()],
         metadata=field_scope(ScopeTag.NO_SCOPE),
@@ -305,9 +328,10 @@ class PrivateMutation:
         id: strawberry.ID,  # noqa: A002
         info: Info,
     ) -> ChangeBatchMutationResponseType:
-        batch_id, _handler = await _get_batch_handler(id, info)
-        if batch_id is None:
+        batch_id, handler = await _get_batch_handler(id, info)
+        if batch_id is None or handler is None:
             return _response(None, BATCH_NOT_FOUND)
+        await _check_follow_on_kinds(batch_id, handler, info)
         batch, errors = await sync_to_async(apply_batch)(
             info.context.request,
             batch_id,

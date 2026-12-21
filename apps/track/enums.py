@@ -45,6 +45,7 @@ enum_map = {
         (ChangeBatch.state, ChangeBatchStateEnum),
         (ChangeBatch.auth_method, ChangeBatchAuthMethodEnum),
         (ChangeBatch.applied_auth_method, ChangeBatchAuthMethodEnum),
+        (ChangeBatchItem.kind, ChangeBatchKindEnum),
         (ChangeBatchItem.action, ChangeBatchItemActionEnum),
     )
 }

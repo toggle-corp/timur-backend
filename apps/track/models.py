@@ -164,10 +164,12 @@ class TimeEntry(models.Model):
 
 class ChangeBatch(models.Model):
     """
-    A set of changes to one kind of record, planned by a user who can manage that kind, applied in one transaction
+    A set of changes to one kind of record, planned by a user who can manage that kind, applied in one transaction,
+    with the follow-on changes to records of other kinds that these changes cause
     """
 
     MAX_ITEMS = 1000
+    MAX_FOLLOW_ON_ITEMS = 5000
     CLIENT_LABEL_MAX_LENGTH = 255
     EXPIRES_AFTER = datetime.timedelta(hours=24)
 
@@ -282,7 +284,9 @@ class ChangeBatch(models.Model):
 
 class ChangeBatchItem(models.Model):
     """
-    One change of a batch, with the target's values before and after the change
+    One change of a batch, with the target's values before and after the change. An item is of the batch's kind,
+    except a follow-on item: a change to a record of another kind that another item of the batch causes, such as the
+    deadlines of a contract that moves to another project
     """
 
     class Action(models.IntegerChoices):
@@ -295,6 +299,10 @@ class ChangeBatchItem(models.Model):
 
     batch = models.ForeignKey(ChangeBatch, on_delete=models.CASCADE, related_name="items")
     index = models.PositiveIntegerField(help_text=_("Position of the item in the planned batch"))
+    kind = models.PositiveSmallIntegerField(
+        choices=ChangeBatch.Kind.choices,
+        help_text=_("Kind of the changed record. The batch's kind, except for follow-on items"),
+    )
     action = models.PositiveSmallIntegerField(choices=Action.choices)
     target_id = models.PositiveBigIntegerField(
         null=True,
@@ -319,6 +327,14 @@ class ChangeBatchItem(models.Model):
         related_name="restore_items",
         help_text=_("Delete item whose record a restore item re-creates. Empty for other actions"),
     )
+    caused_by_item = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="follow_on_items",
+        help_text=_("For a follow-on item: the item of the batch that causes the change"),
+    )
 
     # Typing
     id: int
@@ -326,6 +342,8 @@ class ChangeBatchItem(models.Model):
     batch_id: int
     user_id: int | None
     restores_item_id: int | None
+    caused_by_item_id: int | None
+    follow_on_items: models.QuerySet["ChangeBatchItem"]
     get_action_display: typing.Callable[..., str]
 
     class Meta:  # type: ignore[reportIncompatibleVariableOverride]
@@ -336,6 +354,7 @@ class ChangeBatchItem(models.Model):
         indexes = [
             models.Index(fields=["user", "batch"]),
             models.Index(fields=["target_id"]),
+            models.Index(fields=["kind", "batch"]),
         ]
 
     @typing.override
