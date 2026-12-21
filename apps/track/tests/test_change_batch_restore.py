@@ -167,6 +167,16 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
         self.applied(self.plan_task([self.restore(second_delete)]))
         assert Task.objects.filter(pk=task.pk).exists()
 
+    def test_round_trip_of_out_of_bounds_estimated_hours(self):
+        """
+        A task saved outside batches can hold estimated hours a batch item can't set: deleting and restoring it keeps
+        them
+        """
+        Task.objects.filter(pk=self.task_2.pk).update(estimated_hours=1e23)
+        delete_item = self.delete_item(self.applied(self.plan_task([{"delete": self.target(self.task_2)}])))
+        self.applied(self.plan_task([self.restore(delete_item)]))
+        assert Task.objects.get(pk=self.task_2.pk).estimated_hours == 1e23
+
     def test_double_restore_rejected(self):
         delete_item = self.delete_item(self.applied(self.plan_task([{"delete": self.target(self.task_2)}])))
         response = self.plan_task([self.restore(delete_item), self.restore(delete_item)])
@@ -278,6 +288,7 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
         delete_item = ChangeBatchItem.objects.create(
             batch=batch,
             index=0,
+            kind=Kind.TASK,
             action=Action.DELETE,
             target_id=self.task_2.pk,
             before=values,
@@ -411,6 +422,12 @@ class TestContractDeleteAndRestore(RestoreTestCase):
             "createdBy": str(self.owner.pk),
             "createdAt": free.created_at.isoformat(),
         }
+
+    def test_round_trip_of_out_of_bounds_total_estimated_hours(self):
+        Contract.objects.filter(pk=self.archived_contract.pk).update(total_estimated_hours=1e23)
+        delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(self.archived_contract)}])))
+        self.applied(self.plan_contract([self.restore(delete_item)]))
+        assert Contract.objects.get(pk=self.archived_contract.pk).total_estimated_hours == 1e23
 
     def test_round_trip_and_parent_rules(self):
         delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(self.archived_contract)}])))

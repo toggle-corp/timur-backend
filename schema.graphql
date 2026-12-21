@@ -65,6 +65,7 @@ type AppEnumCollection {
   ChangeBatchState: [AppEnumCollectionChangeBatchState!]!
   ChangeBatchAuthMethod: [AppEnumCollectionChangeBatchAuthMethod!]!
   ChangeBatchAppliedAuthMethod: [AppEnumCollectionChangeBatchAppliedAuthMethod!]!
+  ChangeBatchItemKind: [AppEnumCollectionChangeBatchItemKind!]!
   ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
@@ -105,6 +106,11 @@ type AppEnumCollectionChangeBatchAuthMethod {
 
 type AppEnumCollectionChangeBatchItemAction {
   key: ChangeBatchItemActionEnum!
+  label: String!
+}
+
+type AppEnumCollectionChangeBatchItemKind {
+  key: ChangeBatchKindEnum!
   label: String!
 }
 
@@ -209,7 +215,9 @@ input ChangeBatchItemFilter {
   DISTINCT: Boolean
   batch: ID
 
-  """Kind of the item's batch"""
+  """
+  Kind of the changed record, the batch's kind except for follow-on items
+  """
   kind: ChangeBatchKindEnum
 
   """Owner of the time entry"""
@@ -246,6 +254,12 @@ type ChangeBatchItemType {
 
   """For a restore item: the delete item whose record it re-creates."""
   restoresItemId: ID
+
+  """
+  For a follow-on item: the item of the batch whose change causes this one, e.g. the contract item that moves the deadline with its contract.
+  """
+  causedByItemId: ID
+  kind: ChangeBatchKindEnum!
   action: ChangeBatchItemActionEnum!
   actionDisplay: String!
 
@@ -335,7 +349,7 @@ type ChangeBatchType {
   """User who planned the batch"""
   actor: UserType!
 
-  """Number of items in the batch"""
+  """Number of items in the batch, follow-on items included"""
   itemCount: Int!
 }
 
@@ -377,10 +391,12 @@ type ChangeBatchWithItemsType {
   """User who planned the batch"""
   actor: UserType!
 
-  """Number of items in the batch"""
+  """Number of items in the batch, follow-on items included"""
   itemCount: Int!
 
-  """All items of the batch (at most 1000)"""
+  """
+  All items of the batch: at most 1000 items of the batch's kind, then at most 5000 follow-on items
+  """
   items: [ChangeBatchItemType!]!
 
   """Ids of the records created by an applied batch, by client id"""
@@ -1017,7 +1033,7 @@ type PrivateMutation {
   planQuoteBatch(data: QuoteBatchPlanInput!): ChangeBatchMutationResponseType!
 
   """
-  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind.
+  Write the changes of a planned batch, in one transaction. Only the user who planned it can apply it. Needs the permission and, for tokens, the write scope of the batch's kind, and of the kinds of its follow-on items.
   """
   applyChangeBatch(id: ID!): ChangeBatchMutationResponseType!
 
@@ -1057,7 +1073,7 @@ type PrivateQuery {
   changeBatches(filters: ChangeBatchFilter, order: ChangeBatchOrder, pagination: OffsetPaginationInput): ChangeBatchTypeCountList!
 
   """
-  Items of the change batches of all users, of the kinds the user can manage. Superusers see every kind. Only users who can manage at least one kind.
+  Items of the change batches of all users, of the kinds the user can manage, by the item's own kind: a follow-on item can be of another kind than its batch. Superusers see every kind. Only users who can manage at least one kind.
   """
   changeBatchItems(filters: ChangeBatchItemFilter, order: ChangeBatchItemOrder, pagination: OffsetPaginationInput): ChangeBatchItemTypeCountList!
 

@@ -1071,3 +1071,27 @@ class TestChangeBatchItemsQuery(BatchTestCase):
         # The count is of the filtered items, before paging
         page = self.item_list({"batch": self.gID(self.batch.pk)}, {"id": "ASC"}, {"offset": 1, "limit": 1})
         assert (page["count"], [item["id"] for item in page["items"]]) == (3, self.gIDs(self.items[1]))
+
+
+class TestStartTimeWithOffset(BatchTestCase):
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.force_login(self.manager)
+
+    def test_after_matches_the_stored_row(self):
+        """
+        The column has no time zone: the row keeps the time as sent, without the offset
+        """
+        batch = self.plan_ok(
+            [
+                self.create_item(startTime="10:00:00+05:45"),
+                {"update": {"id": self.gID(self.entry.pk), "startTime": "23:30:00-02:00"}},
+            ],
+        )
+        assert [item.after["startTime"] for item in batch.items.order_by("index")] == ["10:00:00", "23:30:00"]
+        response = self.apply(batch.pk)
+        assert response["ok"] is True, response
+        for item in batch.items.all():
+            row = TimeEntry.objects.get(pk=item.target_id)
+            assert item.after == time_entry_handler.snapshot(row)

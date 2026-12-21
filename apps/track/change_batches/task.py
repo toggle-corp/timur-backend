@@ -7,7 +7,7 @@ import typing
 from apps.api_token.scopes import ApiTokenScope
 from apps.track.models import MANAGE_TASKS_PERM, ChangeBatch, Task
 from apps.track.permissions import TASK_PERMISSION_MESSAGE
-from apps.track.serializers import TaskBatchCreateSerializer, TaskBatchUpdateSerializer
+from apps.track.serializers import TaskBatchCreateSerializer, TaskBatchRestoreSerializer, TaskBatchUpdateSerializer
 
 from .archivable import ArchivableChangeHandler
 from .base import register
@@ -22,6 +22,7 @@ class TaskChangeHandler(ArchivableChangeHandler):
     write_scope = ApiTokenScope.TASK_WRITE
     create_serializer_class = TaskBatchCreateSerializer
     update_serializer_class = TaskBatchUpdateSerializer
+    restore_serializer_class = TaskBatchRestoreSerializer
     input_fields = {
         "name": "name",
         "contract": "contract",

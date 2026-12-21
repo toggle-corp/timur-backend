@@ -15,6 +15,8 @@ A batch holds one kind of record:
 
 Delete a record that was created by mistake. Archive a record whose work is finished.
 
+The one exception to one kind per batch: a contract batch that moves a contract to another project also moves the contract's deadlines, as follow-on items of kind `DEADLINE` (see [Contract moves carry their deadlines](#contract-moves-carry-their-deadlines)).
+
 Scripts call the API with the manager's personal API token (see [api-tokens.md](api-tokens.md)).
 
 Code: `apps/track/change_batches/` (`base.py` holds the plan and apply flow, one handler module per kind), `apps/track/batch_mutations.py` (mutations), `ChangeBatch` and `ChangeBatchItem` in `apps/track/models.py`.
@@ -34,8 +36,8 @@ Each kind has its own permission and token scope:
 
 - Grant the permissions through a group in Django admin. Superusers have all of them.
 - The permissions cover every user and project. A time entry batch may include the manager's own entries.
-- `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope.
-- `changeBatches` and `changeBatchItems` need at least one of the six permissions and, for tokens, `change_audit:read`. They return the batches of the kinds the user can manage. Superusers see every kind.
+- `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope. `applyChangeBatch` checks the same for the kind of each follow-on item: applying a contract batch that moves deadlines also needs `project.manage_deadlines` and `deadline:write`.
+- `changeBatches` and `changeBatchItems` need at least one of the six permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
 - Session requests work for every operation below when the user has the permission.
 - Scopes:
 
@@ -174,13 +176,13 @@ query CalendarAndQuotes {
 Every plan mutation takes the same envelope:
 
 - `reason` is required. `clientLabel` is optional free text (at most 255 characters) that names the script or tool.
-- `items`: at most 1000. Each item sets exactly one action key. Items are numbered from 0 in the order sent (`index`).
+- `items`: at most 1000. Each item sets exactly one action key. Items are numbered from 0 in the order sent (`index`). Follow-on items don't count toward the 1000 and are numbered after the items sent.
 - A record can appear in only one item of a batch, apart from creates.
 - Send the items as variables, not inline in the query: documents over 500 tokens are rejected.
 
 If any item fails, nothing is stored: `ok` is `false`, `result` is `null`, and `errors` lists every problem. If every item passes, a `PLANNED` batch is stored and returned. Planning writes no record.
 
-The plan, apply and discard mutations return the batch with all its items (`ChangeBatchWithItemsType`, at most 1000 items), so a script can review the diff from the response:
+The plan, apply and discard mutations return the batch with all its items, follow-on items included (`ChangeBatchWithItemsType`), so a script can review the diff from the response:
 
 ```graphql
 fragment BatchResult on ChangeBatchMutationResponseType {
@@ -191,7 +193,7 @@ fragment BatchResult on ChangeBatchMutationResponseType {
     kind
     state
     expiresAt
-    items { index action targetId userId before after }
+    items { index kind action targetId userId before after causedByItemId }
   }
 }
 ```
@@ -286,9 +288,21 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
 ```
 
 - `create`: `name`, `project` and `clientId` are required. `description` and `totalEstimatedHours` are optional.
-- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project), `description` and `totalEstimatedHours` (`null` clears it). `clientId` can't change.
+- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines), `description` and `totalEstimatedHours` (`null` clears it). `clientId` can't change.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
+
+##### Contract moves carry their deadlines
+
+An `update` that changes a contract's `project` also sets the new project on every deadline of the contract, archived ones included, in the same transaction.
+
+- Plan finds the contract's deadlines and stores one follow-on item per deadline: kind `DEADLINE`, action `UPDATE`, `before` the deadline's values, `after` the same values with the new `project`, and `causedByItemId` the contract item. Follow-on items come after the items sent, in deadline id order.
+- Moving deadlines needs `project.manage_deadlines` and, for tokens, `deadline:write`. Without them, the contract item fails with an error on `project`. A contract without deadlines moves with the contract permission alone.
+- At most 5000 deadlines move with the contracts of one batch.
+- Apply locks the deadlines after the contracts, then checks that the deadlines of each moved contract are still those of its follow-on items and match their `before`. A deadline added to the contract, removed from it, deleted or edited after planning fails the batch.
+- Moved deadlines get `modifiedBy` set to the user who applies the batch and are synced with Google Calendar after the commit (see [Google Calendar](#google-calendar)).
+- To keep a deadline in the old project, detach it from the contract first (`contract: null`) with a deadline batch.
+- Restore isn't affected: a contract with deadlines can't be deleted, and a follow-on item is never a delete item.
 
 #### Deadlines
 
@@ -522,6 +536,7 @@ mutation ApplyChangeBatch($id: ID!) {
 - Records of every kind but time entries get `modifiedBy` set to the user who applies the batch, and created ones also get `createdBy`.
 - Deletes remove the rows with a queryset delete, which skips the model's `delete()`.
 - Applying a deadline batch also locks the contracts its deadlines are in or move to.
+- Applying a contract batch that moves contracts to other projects also locks the deadlines of these contracts, after the contracts (see [Contract moves carry their deadlines](#contract-moves-carry-their-deadlines)).
 - Applying a time entry batch also locks the tasks its entries are in or move to. A task deleted or archived during the apply waits for it to finish, and a task deleted before the lock fails the item with the unknown task error.
 - On success the batch is `APPLIED` and `createdTargets` maps the `clientId` of each created record to its new `id`.
 - On any mismatch or error, nothing is written, the batch is `FAILED`, and `errors` (also stored in `failure`) lists the reasons. A failed batch can't be applied again: read the records again and plan a new batch.
@@ -534,7 +549,7 @@ mutation ApplyChangeBatch($id: ID!) {
 
 Events and deadlines have an event in the shared Google Calendar. Apply calls no Google API:
 
-- Apply marks every event or deadline it saves (create, update, archive, unarchive, restore) as `PENDING`. A restore also clears the Google Calendar event id and link.
+- Apply marks every event or deadline it saves (create, update, archive, unarchive, restore, and deadlines that move with their contract) as `PENDING`. A restore also clears the Google Calendar event id and link.
 - After the transaction commits, apply queues the Celery task `sync_change_batch_with_google_calendar` with the saved ids, and one `delete_change_batch_google_calendar_event` task for each deleted row with a Google Calendar event, whose id comes from the delete item's `before`. A failed apply queues nothing.
 - Each task is queued by a commit callback of its own. A failure to queue a task is logged (for a delete: with the batch id, kind, target id and Google Calendar event id) and doesn't stop the other callbacks. A sync that isn't queued leaves its rows `PENDING` for `sync-timur-data`.
 - The sync task syncs each saved row that isn't `SUCCESS`: it creates the Google event when the row has none, and updates it otherwise. A Postgres advisory lock on the row keeps one worker per row, so two batches that save one row don't create two Google events. The task reads the row again once it holds the lock, so a row that an earlier task synced gets its event updated, not created again.
@@ -577,6 +592,7 @@ Every batch is kept, in every state. A planned batch past its 24 hours is stored
 | Limit | Value |
 |---|---|
 | Items per batch | 1000 |
+| Deadlines that move with the contracts of a batch | 5000 |
 | `clientLabel` | 255 characters |
 | Time to apply after planning | 24 hours |
 | `timeEntries` page | 1000 entries |
@@ -605,6 +621,10 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Reason is required.` | Blank `reason` |
 | `Add at least one item.` | Empty `items` |
 | `A batch can have at most 1000 items.` | More than 1000 items |
+| `The moved contracts have 5200 deadlines, which move with them. A batch can move at most 5000 deadlines with its contracts.` (field `items`) | The moved contracts have more than 5000 deadlines |
+| `Moving the contract also moves its 2 deadlines. That needs the permission to manage deadlines.` (or `the deadline:write scope`; field `project`) | A contract move without the deadline permission or scope |
+| `The deadline changed after the batch was planned.` / `The deadline was deleted after the batch was planned.` | Apply: a deadline of a moved contract no longer matches its follow-on item |
+| `A deadline was added to the contract after the batch was planned.` | Apply: a moved contract has a deadline without a follow-on item |
 | `Must be a ULID.` | Invalid or lowercase `clientId` on create |
 | `The user already has a time entry with this client id.` | Time entries: `clientId` used by the user, or twice for one user in the batch |
 | `A task with this client id already exists.` (or `contract`) | `clientId` used by another task (contract), or twice in the batch |
@@ -644,7 +664,7 @@ Each batch stores:
 
 - Batch: kind, actor (the user who planned it), auth method (`SESSION` or `API_TOKEN`), token id and name, client IP, reason, client label, state, `createdAt`, `appliedAt` and the failure detail.
 - Apply attempt: `appliedAuthMethod`, `appliedApiTokenId`, `appliedApiTokenName` and `appliedIp`, from the apply request. They are set for applied and failed batches, and empty for planned, discarded and expired ones.
-- Item: action, target id, time entry owner (empty for other kinds), `before` and `after`, and for a restore item the delete item it restores (`restoresItemId`). The target id is a plain number, so it is kept after a time entry is deleted. For a create it is set when the batch is applied.
+- Item: kind, action, target id, time entry owner (empty for other kinds), `before` and `after`, for a restore item the delete item it restores (`restoresItemId`), and for a follow-on item the item that caused it (`causedByItemId`). An item's kind is its batch's kind, except for follow-on items. The target id is a plain number, so it is kept after a time entry is deleted. For a create it is set when the batch is applied.
 
 Batches are kept forever. Owners of changed time entries are not notified.
 
@@ -690,7 +710,7 @@ query ChangeBatchItems($filters: ChangeBatchItemFilter, $pagination: OffsetPagin
   private {
     changeBatchItems(filters: $filters, order: {id: ASC}, pagination: $pagination) {
       count
-      items { id batchId index action targetId userId before after restoresItemId restoredByItemId }
+      items { id batchId index kind action targetId userId before after restoresItemId restoredByItemId causedByItemId }
     }
   }
 }
@@ -700,11 +720,11 @@ query ChangeBatchItems($filters: ChangeBatchItemFilter, $pagination: OffsetPagin
 {"filters": {"batch": "42"}, "pagination": {"offset": 0, "limit": 100}}
 ```
 
-Filters (all optional, combined with AND): `batch` (batch id), `kind`, `user` (time entry owner), `action` (`CREATE`, `UPDATE`, `DELETE`, `ARCHIVE`, `UNARCHIVE` or `RESTORE`), `targetId`, and `restorable` (`true`: delete items of applied batches that no applied restore item re-created yet). Newest first by default; `order: {id: ASC}` returns a batch's items in `index` order. Page through them the same way as `timeEntries`, raising `offset` until it reaches `count`.
+Filters (all optional, combined with AND): `batch` (batch id), `kind` (the item's own kind), `user` (time entry owner), `action` (`CREATE`, `UPDATE`, `DELETE`, `ARCHIVE`, `UNARCHIVE` or `RESTORE`), `targetId`, and `restorable` (`true`: delete items of applied batches that no applied restore item re-created yet). Newest first by default; `order: {id: ASC}` returns a batch's items in `index` order. Page through them the same way as `timeEntries`, raising `offset` until it reaches `count`.
 
 To find the records an applied batch created, filter on `batch` and `action: CREATE`: `targetId` is the new record and `after.clientId` its client id. To find every batch that changed a record, filter on `kind` and `targetId`: ids of different kinds overlap. A delete item's `restoredByItemId` is the restore item of an applied batch that re-created the record, or `null`.
 
-Both queries return only the batches of the kinds the user can manage. Superusers see every kind.
+Both queries return only the batches, or items, of the kinds the user can manage. Superusers see every kind.
 
 Superusers can also see batches in Django admin (Track > Change batches): read only, with the items inline and filters for kind, actor, affected user, state and date.
 

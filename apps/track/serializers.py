@@ -1,3 +1,4 @@
+import re
 import typing
 
 from rest_framework import serializers
@@ -23,17 +24,36 @@ if typing.TYPE_CHECKING:
 # Context key of the related rows a batch loads for all its items, by serializer class and field name
 BATCH_RELATED_ROWS = "batch_related_rows"
 
+ID_RE = re.compile(r"[0-9]{1,18}")
+
+# Bounds of the estimated hours of a task or a contract that a batch sets
+MAX_ESTIMATED_HOURS = 1_000_000
+ESTIMATED_HOURS_KWARGS = {"min_value": 0, "max_value": MAX_ESTIMATED_HOURS}
+
+
+def parse_id(value) -> int | None:
+    """
+    The positive id in an `ID` input, or None. Only ASCII digits count: `int()` also reads other Unicode digits,
+    underscores, signs and surrounding spaces
+    """
+    if not isinstance(value, str) or not ID_RE.fullmatch(value):
+        return None
+    return int(value) or None
+
 
 class BatchPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
     """
     Reads the related row from the rows the batch loaded for all its items, when the context holds them. A value that
-    isn't loaded, e.g. an invalid id, is read as by `PrimaryKeyRelatedField`, with the same errors
+    isn't loaded, e.g. an invalid id, is read as by `PrimaryKeyRelatedField`, with the same errors. A string id must
+    be ASCII digits (see `parse_id`)
     """
 
     def to_pk(self, data) -> typing.Any:
         """
         The primary key that `PrimaryKeyRelatedField` looks up for `data`, or None when `data` isn't one
         """
+        if isinstance(data, str) and parse_id(data) is None:
+            return None
         try:
             if self.pk_field is not None:
                 data = typing.cast("serializers.Field", self.pk_field).to_internal_value(data)
@@ -46,6 +66,8 @@ class BatchPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
 
     @typing.override
     def to_internal_value(self, data):
+        if isinstance(data, str) and parse_id(data) is None:
+            self.fail("incorrect_type", data_type=type(data).__name__)
         rows = self.context.get(BATCH_RELATED_ROWS, {}).get((type(self.parent), self.field_name))
         if rows is not None:
             pk = self.to_pk(data)
@@ -170,10 +192,21 @@ class TaskBatchCreateSerializer(BatchSerializerMixin):
             "estimated_hours",
             "client_id",
         )
+        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS}
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
         return client_id
+
+
+class TaskBatchRestoreSerializer(TaskBatchCreateSerializer):
+    """
+    The values of a task that a batch restores. A stored task can hold estimated hours out of the bounds, e.g. one
+    saved in Django admin
+    """
+
+    class Meta(TaskBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        extra_kwargs = {}
 
 
 class TaskBatchUpdateSerializer(BatchSerializerMixin):
@@ -195,6 +228,7 @@ class TaskBatchUpdateSerializer(BatchSerializerMixin):
         extra_kwargs = {
             "name": {"required": False},
             "contract": {"required": False},
+            "estimated_hours": ESTIMATED_HOURS_KWARGS,
         }
 
 
@@ -214,10 +248,21 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
             "total_estimated_hours",
             "client_id",
         )
+        extra_kwargs = {"total_estimated_hours": ESTIMATED_HOURS_KWARGS}
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
         return client_id
+
+
+class ContractBatchRestoreSerializer(ContractBatchCreateSerializer):
+    """
+    The values of a contract that a batch restores. A stored contract can hold total estimated hours out of the
+    bounds, e.g. one saved in Django admin
+    """
+
+    class Meta(ContractBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        extra_kwargs = {}
 
 
 class ContractBatchUpdateSerializer(BatchSerializerMixin):
@@ -240,6 +285,7 @@ class ContractBatchUpdateSerializer(BatchSerializerMixin):
         extra_kwargs = {
             "name": {"required": False},
             "project": {"required": False},
+            "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
         }
 
 

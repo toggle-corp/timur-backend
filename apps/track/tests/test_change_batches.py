@@ -898,6 +898,7 @@ class TestChangeBatchVisibility(ChangeBatchTestCase):
             ChangeBatchItem.objects.create(
                 batch=batch,
                 index=0,
+                kind=kind,
                 action=ChangeBatchItem.Action.ARCHIVE,
                 target_id=self.task.pk if kind == Kind.TASK else self.contract.pk,
                 user=self.user if kind == Kind.TIME_ENTRY else None,
@@ -945,3 +946,118 @@ class TestChangeBatchVisibility(ChangeBatchTestCase):
         assert [item["kind"] for item in content["data"]["private"]["changeBatches"]["items"]] == ["CONTRACT"]
         content = self.token_request(CHANGE_BATCHES, [S.CONTRACT_WRITE], user=self.contract_manager)
         assert self.error_messages(content) == {"missing scope: change_audit:read"}
+
+
+def non_ascii_digits(value: int) -> str:
+    """
+    `value` in Arabic-Indic digits, which `int()` reads as the same number
+    """
+    return "".join(chr(0x660 + int(digit)) for digit in str(value))
+
+
+class TestBatchInputChecks(ChangeBatchTestCase):
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.force_login(self.superuser)
+
+    def test_estimated_hours_bounds(self):
+        response = self.plan_task(
+            [
+                self.create_task_item(estimatedHours=1e23),
+                self.create_task_item(estimatedHours=-1),
+                {"update": {"id": self.gID(self.task.pk), "estimatedHours": 1_000_001}},
+                self.create_task_item(estimatedHours=1_000_000),
+            ],
+        )
+        assert self.errors(response) == [
+            (0, "estimatedHours", ["Ensure this value is less than or equal to 1000000."]),
+            (1, "estimatedHours", ["Ensure this value is greater than or equal to 0."]),
+            (2, "estimatedHours", ["Ensure this value is less than or equal to 1000000."]),
+        ]
+        response = self.plan_contract(
+            [
+                self.create_contract_item(totalEstimatedHours=1e23),
+                {"update": {"id": self.gID(self.contract.pk), "totalEstimatedHours": -0.5}},
+            ],
+        )
+        assert self.errors(response) == [
+            (0, "totalEstimatedHours", ["Ensure this value is less than or equal to 1000000."]),
+            (1, "totalEstimatedHours", ["Ensure this value is greater than or equal to 0."]),
+        ]
+
+    def test_batch_changes_task_with_large_estimated_hours(self):
+        """
+        The JSON column reads 1e23 back as the integer 10**23, which differs from the float 1e23
+        """
+        Task.objects.filter(pk=self.task.pk).update(estimated_hours=1e23)
+        Contract.objects.filter(pk=self.contract.pk).update(total_estimated_hours=1e23)
+        for plan, target, name in (
+            (self.plan_task, self.task, "Renamed task"),
+            (self.plan_contract, self.contract, "Renamed contract"),
+        ):
+            batch = self.planned(plan([{"update": {"id": self.gID(target.pk), "name": name}}]))
+            response = self.apply(batch.pk)
+            assert response["ok"] is True, response
+            target.refresh_from_db()
+            assert target.name == name
+
+    def test_ids_are_ascii_digits(self):
+        task_id = self.task.pk
+        response = self.plan_task(
+            [
+                {"update": {"id": non_ascii_digits(task_id), "name": "Renamed"}},
+                {"update": {"id": "_".join(str(task_id)) if task_id >= 10 else f"0_{task_id}", "name": "Renamed"}},
+                {"update": {"id": f" {task_id}", "name": "Renamed"}},
+                {"update": {"id": f"+{task_id}", "name": "Renamed"}},
+                {"archive": {"id": non_ascii_digits(task_id)}},
+                {"restore": {"itemId": non_ascii_digits(task_id)}},
+                self.create_task_item(contract=non_ascii_digits(self.contract.pk)),
+                {"update": {"id": self.gID(self.task_2.pk), "contract": f"{self.contract_2.pk} "}},
+            ],
+        )
+        not_found = ["Task not found."]
+        assert self.errors(response) == [
+            (0, "id", not_found),
+            (1, "id", not_found),
+            (2, "id", not_found),
+            (3, "id", not_found),
+            (4, "id", not_found),
+            (5, "itemId", ["Delete item not found."]),
+            (6, "contract", ["Incorrect type. Expected pk value, received str."]),
+            (7, "contract", ["Incorrect type. Expected pk value, received str."]),
+        ]
+
+    def test_ids_with_leading_zeros(self):
+        batch = self.planned(
+            self.plan_task([{"update": {"id": f"0{self.task.pk}", "contract": f"0{self.contract_2.pk}"}}]),
+        )
+        assert list(batch.items.values_list("target_id", "after__contract")) == [(self.task.pk, str(self.contract_2.pk))]
+
+    def test_text_a_column_cannot_store(self):
+        response = self.plan_task([self.create_task_item()], reason="Split\x00", clientLabel="script\x00")
+        assert self.errors(response) == [
+            (None, "reason", ["Null characters are not allowed."]),
+            (None, "clientLabel", ["Null characters are not allowed."]),
+        ]
+        response = self.plan_task([self.create_task_item()], reason="Split \ud83d")
+        assert self.errors(response) == [(None, "reason", ["Surrogate characters are not allowed: U+D83D."])]
+        response = self.plan_task(
+            [
+                self.create_task_item(),
+                self.create_task_item(clientId="\x00"),
+                self.create_task_item(name="Code\x00review"),
+                {"update": {"id": self.gID(self.task.pk), "name": "\x00"}},
+            ],
+        )
+        assert self.errors(response) == [
+            (1, "clientId", ["Null characters are not allowed."]),
+            (2, "name", ["Null characters are not allowed."]),
+            (3, "name", ["Null characters are not allowed."]),
+        ]
+        response = self.plan_contract([self.create_contract_item(description="Yearly\x00", clientId="\x00")])
+        assert self.errors(response) == [
+            (0, "description", ["Null characters are not allowed."]),
+            (0, "clientId", ["Null characters are not allowed."]),
+        ]
+        assert not ChangeBatch.objects.exists()

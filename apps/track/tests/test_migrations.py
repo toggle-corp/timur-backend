@@ -7,12 +7,13 @@ from django.db import IntegrityError, transaction
 
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory
-from apps.track.models import Contract, Task
+from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 from utils.ulid import validate_ulid
 
 client_id_migration = importlib.import_module("apps.track.migrations.0026_contract_task_client_id")
+item_kind_migration = importlib.import_module("apps.track.migrations.0030_changebatchitem_kind_caused_by_item")
 
 
 class TestClientIdMigration(TestCase):
@@ -42,6 +43,36 @@ class TestClientIdMigration(TestCase):
                 assert client_id
                 assert client_id not in before
                 validate_ulid(client_id)
+
+
+class TestItemKindMigration(TestCase):
+    def test_fill_sets_each_item_to_its_batch_kind(self):
+        user = UserFactory.create()
+        items_by_kind = {}
+        for kind in (ChangeBatch.Kind.TASK, ChangeBatch.Kind.DEADLINE):
+            batch = ChangeBatch.objects.create(
+                kind=kind,
+                actor=user,
+                auth_method=ChangeBatch.AuthMethod.SESSION,
+                reason="Cleanup",
+            )
+            items_by_kind[kind] = [
+                ChangeBatchItem.objects.create(
+                    batch=batch,
+                    index=index,
+                    kind=ChangeBatch.Kind.QUOTE,
+                    action=ChangeBatchItem.Action.ARCHIVE,
+                    target_id=index + 1,
+                )
+                for index in range(2)
+            ]
+
+        item_kind_migration.fill_item_kinds(apps, None)
+
+        for kind, items in items_by_kind.items():
+            for item in items:
+                item.refresh_from_db()
+                assert item.kind == kind
 
 
 class TestClientIdDefault(TestCase):

@@ -204,7 +204,7 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
 # Change Batch --------------------------------------------------
 class ChangeBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
     model = ChangeBatchItem
-    fields = ("index", "action", "target_id", "user", "before", "after")
+    fields = ("index", "kind", "action", "target_id", "user", "before", "after", "caused_by_item")
     readonly_fields = fields
     ordering = ("index",)
     extra = 0

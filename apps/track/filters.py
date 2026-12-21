@@ -252,14 +252,14 @@ class ChangeBatchItemFilter:
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}batch": value})
 
-    @strawberry_django.filter_field(description="Kind of the item's batch")
+    @strawberry_django.filter_field(description="Kind of the changed record, the batch's kind except for follow-on items")
     def kind(
         self,
         queryset: models.QuerySet,
         value: ChangeBatchKindEnum,  # type: ignore[reportInvalidTypeForm]
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
-        return queryset, models.Q(**{f"{prefix}batch__kind": value})
+        return queryset, models.Q(**{f"{prefix}kind": value})
 
     @strawberry_django.filter_field(description="Owner of the time entry")
     def user(

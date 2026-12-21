@@ -4,6 +4,8 @@ Bulk changes through change batches.
 A batch is planned first: every item is validated, and the batch stores each target's values before and after the
 change. Applying the batch validates again, checks that no target changed since planning, and writes every change
 in one transaction. A batch holds changes to one kind of record, and a `ChangeHandler` holds the rules of each kind.
+Besides these, a batch stores the follow-on items: changes to records of another kind that its items cause, such as
+the deadlines that move with a contract.
 """
 
 import collections
@@ -15,16 +17,18 @@ import typing
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import ProhibitNullCharactersValidator
 from django.db import DatabaseError, IntegrityError, OperationalError, connection, models, transaction
 from django.http import HttpRequest
 from django.utils import timezone
 from rest_framework import serializers
+from rest_framework.validators import ProhibitSurrogateCharactersValidator
 
 from apps.api_token.auth import get_client_ip, get_request_api_token
 from apps.api_token.models import ApiToken
-from apps.api_token.scopes import ApiTokenScope
+from apps.api_token.scopes import ApiTokenScope, with_implied_scopes
 from apps.track.models import ChangeBatch, ChangeBatchItem
-from apps.track.serializers import BATCH_RELATED_ROWS, BatchPrimaryKeyRelatedField
+from apps.track.serializers import BATCH_RELATED_ROWS, BatchPrimaryKeyRelatedField, parse_id
 from apps.user.models import User
 from utils.common import to_camel_case
 from utils.ulid import generate_ulid
@@ -82,6 +86,20 @@ class BuiltItem:
     after: dict | None
 
 
+@dataclasses.dataclass
+class FollowOnItem:
+    """
+    A change to a record of another kind that an item of the batch causes
+    """
+
+    caused_by_index: int
+    kind: int
+    action: int
+    target_id: int
+    before: dict
+    after: dict
+
+
 def _messages(value) -> list[str]:
     if isinstance(value, list | tuple):
         return [str(message) for message in value]
@@ -112,12 +130,39 @@ def in_bulk_by_pk(queryset: models.QuerySet, ids: list[int]) -> dict[int, typing
     return {instance.pk: instance for instance in queryset.filter(pk__in=ids).order_by("pk")}
 
 
-def _parse_target_id(value) -> int | None:
-    try:
-        target_id = int(value)
-    except (TypeError, ValueError):
-        return None
-    return target_id if target_id > 0 else None
+# Characters that a text column can't store, checked as the serializers' text fields check them
+TEXT_VALIDATORS = (ProhibitNullCharactersValidator(), ProhibitSurrogateCharactersValidator())
+
+
+def text_errors(value: str) -> list[str]:
+    """
+    Messages for the characters of `value` that a text column can't store: NUL and unpaired surrogates
+    """
+    messages: list[str] = []
+    for validator in TEXT_VALIDATORS:
+        try:
+            validator(value)
+        except DjangoValidationError as error:
+            messages.extend(error.messages)
+        except serializers.ValidationError as error:
+            messages.extend(_messages(error.detail))
+    return messages
+
+
+def same_value(stored, current) -> bool:
+    """
+    Whether a value stored in a JSON column equals the current value. The column reads a number without a fraction
+    back as an `int`, e.g. the float `1e23` as `100000000000000000000000`, so numbers compare as floats
+    """
+    numbers = (int, float)
+    if (
+        isinstance(stored, numbers)
+        and isinstance(current, numbers)
+        and not isinstance(stored, bool)
+        and not isinstance(current, bool)
+    ):
+        return float(stored) == float(current)
+    return stored == current
 
 
 def ensure_sequence_past_rows(model: type[models.Model]):
@@ -184,6 +229,13 @@ class ChangeHandler:
     def has_permission(self, user: User) -> bool:
         return user.is_superuser or user.has_perm(self.permission)
 
+    def has_write_scope(self, request: HttpRequest) -> bool:
+        """
+        Whether the request's token has the write scope of the kind. Session requests have every scope
+        """
+        token = get_request_api_token(request)
+        return token is None or self.write_scope.value in with_implied_scopes(token.scopes)
+
     # Values
     def snapshot(self, instance) -> dict:
         """
@@ -206,7 +258,7 @@ class ChangeHandler:
         Whether the target changed since `before` was stored. Only the snapshot keys count: the values that only a
         restore needs are system managed
         """
-        return any(before.get(key, _MISSING) != value for key, value in self.snapshot(instance).items())
+        return any(not same_value(before.get(key, _MISSING), value) for key, value in self.snapshot(instance).items())
 
     def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:
         """
@@ -308,7 +360,8 @@ class ChangeHandler:
         item_ids = [item.restores_item_id for item in inputs if item.restores_item_id is not None]
         if not item_ids:
             return RestoreSources(items={}, restored_item_ids=set(), existing_target_ids=set(), existing_user_ids=set())
-        queryset = ChangeBatchItem.objects.select_related("batch").filter(batch__kind=self.kind)
+        # Follow-on items are of another kind than their batch, and they are never delete items
+        queryset = ChangeBatchItem.objects.select_related("batch").filter(kind=self.kind, batch__kind=self.kind)
         if lock:
             queryset = queryset.select_for_update(of=("self",))
         items = in_bulk_by_pk(queryset, item_ids)
@@ -457,7 +510,14 @@ class ChangeHandler:
 
         create_client_ids = {item.data.get("client_id") for item in inputs if item.action == Action.CREATE}
         create_client_ids |= {values.get("clientId") for values in restore_values.values()}
-        used_client_ids = self.used_client_id_keys({client_id for client_id in create_client_ids if client_id})
+        # The serializers report the client ids that a text column can't store
+        used_client_ids = self.used_client_id_keys(
+            {
+                client_id
+                for client_id in create_client_ids
+                if client_id and isinstance(client_id, str) and not text_errors(client_id)
+            },
+        )
         seen_target_ids: set[int] = set()
         dependents = self.dependents(
             [item.target_id for item in inputs if item.action == Action.DELETE and item.target_id in instances],
@@ -551,13 +611,13 @@ class ChangeHandler:
                 inputs.append(ItemInput(index=index, action=action, data=data))
                 continue
             if action == Action.RESTORE:
-                restores_item_id = _parse_target_id(data.get("item_id"))
+                restores_item_id = parse_id(data.get("item_id"))
                 if restores_item_id is None:
                     errors.append(BatchError(index, "itemId", ["Delete item not found."]))
                     continue
                 inputs.append(ItemInput(index=index, action=action, restores_item_id=restores_item_id))
                 continue
-            target_id = _parse_target_id(data.pop("id", None))
+            target_id = parse_id(data.pop("id", None))
             if target_id is None:
                 errors.append(BatchError(index, "id", [self.not_found_message]))
                 continue
@@ -593,6 +653,19 @@ class ChangeHandler:
                 restores_item_id=item.restores_item_id,
             )
         return ItemInput(index=item.index, action=item.action, target_id=item.target_id)
+
+    def plan_follow_ons(self, built: list[BuiltItem], request: HttpRequest) -> tuple[list[FollowOnItem], list[BatchError]]:
+        """
+        The changes to records of other kinds that the built items cause
+        """
+        return [], []
+
+    def apply_follow_ons(self, built: list[BuiltItem], follow_on_items: list[ChangeBatchItem], actor: User):
+        """
+        Write the follow-on items, after the batch's own items. Raises BatchApplyFailedError when the changes that the
+        built items cause differ from the follow-on items
+        """
+        assert not follow_on_items
 
     def load_inputs(self, inputs: list[ItemInput], lock: bool = False) -> dict[int, typing.Any]:
         return self.load([item.target_id for item in inputs if item.target_id is not None], lock=lock)
@@ -656,7 +729,8 @@ class ChangeHandler:
         """
         Write the batch's changes. Raises BatchApplyFailedError when a target changed since planning or an item fails
         """
-        items = list(batch.items.order_by("index"))
+        items = list(batch.items.filter(caused_by_item__isnull=True).order_by("index"))
+        follow_on_items = list(batch.items.filter(caused_by_item__isnull=False).order_by("index"))
         inputs = [self.stored_input(item) for item in items]
         instances = self.load_inputs(inputs, lock=True)
 
@@ -678,6 +752,7 @@ class ChangeHandler:
         if errors:
             raise BatchApplyFailedError(errors)
         self.write(built, items, actor)
+        self.apply_follow_ons(built, follow_on_items, actor)
 
 
 HANDLERS: dict[int, ChangeHandler] = {}
@@ -731,13 +806,17 @@ def plan_batch(
     items: list[dict],
 ) -> tuple[ChangeBatch | None, list[BatchError]]:
     """
-    Validate the items and store a planned batch. Nothing is stored when any item fails
+    Validate the items and store a planned batch, with its follow-on items after its own items. Nothing is stored when
+    any item fails
     """
     reason = reason.strip()
     client_label = (client_label or "").strip()
     errors: list[BatchError] = []
     if not reason:
         errors.append(BatchError(None, "reason", ["Reason is required."]))
+    for field, value in (("reason", reason), ("clientLabel", client_label)):
+        if messages := text_errors(value):
+            errors.append(BatchError(None, field, messages))
     if len(client_label) > ChangeBatch.CLIENT_LABEL_MAX_LENGTH:
         errors.append(
             BatchError(
@@ -756,6 +835,9 @@ def plan_batch(
     inputs, errors = handler.parse_items(items)
     built, build_errors = handler.build_items(inputs, handler.load_inputs(inputs), context)
     errors.extend(build_errors)
+    follow_ons: list[FollowOnItem] = []
+    if not errors:
+        follow_ons, errors = handler.plan_follow_ons(built, request)
     if errors:
         return None, sorted(errors, key=lambda error: -1 if error.index is None else error.index)
 
@@ -771,11 +853,12 @@ def plan_batch(
             reason=reason,
             client_label=client_label,
         )
-        ChangeBatchItem.objects.bulk_create(
+        created = ChangeBatchItem.objects.bulk_create(
             [
                 ChangeBatchItem(
                     batch=batch,
                     index=item.input.index,
+                    kind=handler.kind,
                     action=item.input.action,
                     target_id=item.input.target_id,
                     user_id=handler.item_user_id(item.instance),
@@ -784,6 +867,22 @@ def plan_batch(
                     restores_item_id=item.input.restores_item_id,
                 )
                 for item in built
+            ],
+        )
+        items_by_index = {item.index: item for item in created}
+        ChangeBatchItem.objects.bulk_create(
+            [
+                ChangeBatchItem(
+                    batch=batch,
+                    index=len(items) + position,
+                    kind=follow_on.kind,
+                    action=follow_on.action,
+                    target_id=follow_on.target_id,
+                    before=follow_on.before,
+                    after=follow_on.after,
+                    caused_by_item=items_by_index[follow_on.caused_by_index],
+                )
+                for position, follow_on in enumerate(follow_ons)
             ],
         )
     return batch, []
