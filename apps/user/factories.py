@@ -24,3 +24,15 @@ class UserFactory(DjangoModelFactory):
         obj.set_password(password_text)  # type: ignore[reportAttributeAccessIssue]
         obj.password_text = password_text
         obj.save()  # type: ignore[reportAttributeAccessIssue]
+
+
+def group_member(*group_names: str, **kwargs) -> User:
+    """
+    Staff user in the named groups
+    """
+    from django.contrib.auth.models import Group
+
+    user = UserFactory.create(is_staff=True, **kwargs)
+    user.groups.add(*Group.objects.filter(name__in=group_names))
+    assert user.groups.count() == len(group_names), group_names
+    return user
