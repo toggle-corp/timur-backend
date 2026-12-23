@@ -10,11 +10,20 @@ from django.utils.translation import ngettext
 from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
-from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, UserResourceTabularInline, VersionAdmin
-from apps.slack_availability.admin import SuperuserOnlyAdminMixin
+from apps.common.admin import (
+    ClientIdAdminMixin,
+    ReadOnlyAdminMixin,
+    UserResourceAdmin,
+    UserResourceTabularInline,
+    VersionAdmin,
+)
 from utils.ulid import validate_ulid
 
+from .change_batches import managed_kinds
 from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 
 class ContractTaskInline(UserResourceTabularInline):
@@ -202,7 +211,19 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
 
 
 # Change Batch --------------------------------------------------
-class ChangeBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
+class ManagedKindsAdminMixin:
+    """
+    Rows of the kinds the user can manage, as in the GraphQL audit queries. Superusers see every kind
+    """
+
+    def get_queryset(self, request: HttpRequest):
+        queryset = super().get_queryset(request)  # type: ignore[reportAttributeAccessIssue]
+        if getattr(request.user, "is_superuser", False):
+            return queryset
+        return queryset.filter(kind__in=managed_kinds(typing.cast("User", request.user)))
+
+
+class ChangeBatchItemInline(ManagedKindsAdminMixin, ReadOnlyAdminMixin, admin.TabularInline):
     model = ChangeBatchItem
     fields = ("index", "kind", "action", "target_id", "user", "before", "after", "caused_by_item")
     readonly_fields = fields
@@ -211,7 +232,7 @@ class ChangeBatchItemInline(SuperuserOnlyAdminMixin, admin.TabularInline):
 
 
 @admin.register(ChangeBatch)
-class ChangeBatchAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+class ChangeBatchAdmin(ManagedKindsAdminMixin, ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = (
         "id",
         "kind",

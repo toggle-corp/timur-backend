@@ -2,12 +2,14 @@ import datetime
 import typing
 
 import reversion
+from django.contrib.auth.models import Permission
 from django.urls import reverse
 from reversion.models import Version
 
 from apps.journal.factories import JournalFactory
 from apps.journal.models import Journal, JournalAvailabilityHistory
-from apps.user.factories import UserFactory
+from apps.user.factories import UserFactory, group_member
+from apps.user.groups import PROJECT_MANAGER
 from main.tests import TestCase
 
 LT = Journal.LeaveType
@@ -75,24 +77,35 @@ class TestJournalAvailabilityHistory(TestCase):
         self.update_journal({"wfhType": "FULL", "journalText": "Same"}, date=self.date + datetime.timedelta(days=1))
         assert self.history() == []
 
-    def test_admin_is_superuser_only(self):
+    def test_admin_needs_view_permission(self):
         journal = JournalFactory.create(user=self.user, date=self.date, leave_type=LT.FULL)
-        JournalAvailabilityHistory.objects.create(
+        history = JournalAvailabilityHistory.objects.create(
             journal=journal,
             leave_type_after=LT.FULL,
             source=Source.MANUAL,
             changed_by=self.user,
         )
         changelist = reverse("admin:journal_journalavailabilityhistory_changelist")
+        journal_change = reverse("admin:journal_journal_change", args=[journal.pk])
 
-        self.client.force_login(UserFactory.create(is_staff=True))
+        staff = UserFactory.create(is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(codename="view_journal"))
+        self.client.force_login(staff)
         assert self.client.get(changelist).status_code == 403
-
-        self.client.force_login(UserFactory.create(is_staff=True, is_superuser=True))
-        assert self.client.get(changelist).status_code == 200
-        response = self.client.get(reverse("admin:journal_journal_change", args=[journal.pk]))
+        response = self.client.get(journal_change)
         assert response.status_code == 200
-        assert "Availability history" in response.content.decode()
+        assert "Availability history" not in response.content.decode()
+
+        for user in (group_member(PROJECT_MANAGER), UserFactory.create(is_staff=True, is_superuser=True)):
+            self.client.force_login(user)
+            assert self.client.get(changelist).status_code == 200
+            response = self.client.get(journal_change)
+            assert response.status_code == 200
+            assert "Availability history" in response.content.decode()
+            history_change = reverse("admin:journal_journalavailabilityhistory_change", args=[history.pk])
+            assert self.client.get(history_change).status_code == 200
+            assert self.client.post(history_change, {}).status_code == 403
+            assert self.client.get(reverse("admin:journal_journalavailabilityhistory_add")).status_code == 403
 
 
 class TestJournalAdminHistory(TestCase):

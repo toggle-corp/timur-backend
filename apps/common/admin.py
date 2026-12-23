@@ -59,6 +59,21 @@ class ClientIdAdminMixin:
         return [*readonly_fields, "client_id"]
 
 
+class ReadOnlyAdminMixin:
+    """
+    View permission only: nobody, superusers included, can add, change or delete
+    """
+
+    def has_add_permission(self, *_, **__):
+        return False
+
+    def has_change_permission(self, *_, **__):
+        return False
+
+    def has_delete_permission(self, *_, **__):
+        return False
+
+
 class PreventDeleteAdminMixin:
     def has_delete_permission(self, request, obj=None):
         return False
