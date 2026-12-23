@@ -40,6 +40,8 @@ from strawberry.types.base import StrawberryObjectDefinition
 if typing.TYPE_CHECKING:
     from graphql import GraphQLResolveInfo
 
+    from apps.user.models import User
+
 
 class ApiTokenScope(models.TextChoices):
     """
@@ -223,6 +225,20 @@ API_TOKEN_SCOPE_PERMISSIONS = {
         _("Manage time entries, tasks, contracts, deadlines, events or quotes"),
     ),
 }
+
+
+def get_usable_scopes(user: "User") -> list[ApiTokenScope]:
+    """
+    Scopes that work for the user: those without a required permission, and those with one of whose permissions
+    the user has.
+    """
+    return [
+        scope
+        for scope in ApiTokenScope
+        if scope not in API_TOKEN_SCOPE_PERMISSIONS
+        or user.is_superuser
+        or any(user.has_perm(permission) for permission in API_TOKEN_SCOPE_PERMISSIONS[scope][0])
+    ]
 
 
 # Scopes implied by a scope, besides `x:read` for every `x:write`

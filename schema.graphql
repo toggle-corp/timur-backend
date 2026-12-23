@@ -1124,6 +1124,11 @@ type PrivateQuery {
 
   """Your tokens: active, and expired or revoked within the last 30 days."""
   myApiTokens: [ApiTokenType!]!
+
+  """
+  Scopes that work for you. The others need a permission you don't have (see requiredPermission).
+  """
+  myUsableApiTokenScopes: [ApiTokenScopeEnum!]!
   id: ID!
 }
 
