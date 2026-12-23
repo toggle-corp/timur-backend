@@ -1,7 +1,9 @@
 import typing
 
+from allauth.account.models import EmailAddress, EmailConfirmation
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib import admin
+from django.contrib.admin.models import LogEntry
 from django.contrib.admin.utils import unquote
 from django.contrib.admin.widgets import AdminTextInputWidget
 from django.contrib.auth import get_permission_codename
@@ -31,12 +33,23 @@ DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 # -- Abstracts
 class AdminDjangoQLSchema(DjangoQLSchema):
     """
-    DjangoQL schema of the admin search. Leaves out API tokens, social login accounts, tokens and apps, and the
-    version history (it holds copies of other models' data), so a search can't reach them through a relation.
-    The base schema already leaves out `password`
+    DjangoQL schema of the admin search. Leaves out API tokens, social login accounts, tokens and apps, email
+    addresses and their confirmations, the admin log, and the version history (the log and the history hold copies
+    of other models' data), so a search can't reach them through a relation. The base schema already leaves out
+    `password`
     """
 
-    exclude = (ApiToken, SocialAccount, SocialToken, SocialApp, Revision, Version)
+    exclude = (
+        ApiToken,
+        SocialAccount,
+        SocialToken,
+        SocialApp,
+        EmailAddress,
+        EmailConfirmation,
+        LogEntry,
+        Revision,
+        Version,
+    )
     # Model -> field names the search leaves out
     hidden_fields: typing.ClassVar[dict[type[models.Model], frozenset[str]]] = {
         ApiToken: frozenset({"hash"}),
