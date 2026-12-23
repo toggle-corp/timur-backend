@@ -1,5 +1,6 @@
 import typing
 
+from django.contrib.auth.models import Permission
 from django.urls import reverse
 from reversion.models import Version
 from ulid import ULID
@@ -7,7 +8,8 @@ from ulid import ULID
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
-from apps.user.factories import UserFactory
+from apps.user.factories import UserFactory, group_member
+from apps.user.groups import PROJECT_MANAGER, QUOTE_MANAGER
 from main.tests import TestCase
 
 
@@ -263,10 +265,113 @@ class TestChangeBatchAdmin(TestCase):
             assert response.status_code == 200
             assert [batch.item_count for batch in response.context["cl"].result_list] == [3], params
 
-    def test_staff_without_superuser_cannot_view(self):
-        from django.contrib.auth.models import Permission
-
+    def test_staff_needs_view_permission(self):
         staff = UserFactory.create(is_staff=True)
-        staff.user_permissions.add(*Permission.objects.filter(content_type__app_label="track"))
+        # Every track permission, the manage ones included, but none on batches
+        staff.user_permissions.add(
+            *Permission.objects.filter(content_type__app_label="track").exclude(
+                content_type__model__in=["changebatch", "changebatchitem"],
+            ),
+        )
         self.client.force_login(staff)
         assert self.client.get(reverse("admin:track_changebatch_changelist")).status_code == 403
+        assert self.client.get(reverse("admin:track_changebatch_change", args=[self.batch.pk])).status_code == 403
+
+    def test_group_members_view_read_only(self):
+        self.client.force_login(group_member(PROJECT_MANAGER))
+        change_url = reverse("admin:track_changebatch_change", args=[self.batch.pk])
+        response = self.client.get(reverse("admin:track_changebatch_changelist"))
+        assert response.status_code == 200
+        assert response.context["cl"].result_count == 1
+        response = self.client.get(change_url)
+        assert response.status_code == 200
+        assert [item.kind for item in response.context["inline_admin_formsets"][0].formset.queryset] == [
+            ChangeBatch.Kind.TIME_ENTRY,
+        ]
+        assert self.client.post(change_url, {"reason": "Changed"}).status_code == 403
+        assert self.client.get(reverse("admin:track_changebatch_add")).status_code == 403
+        assert self.client.get(reverse("admin:track_changebatch_delete", args=[self.batch.pk])).status_code == 403
+        self.batch.refresh_from_db()
+        assert self.batch.reason == "Reallocation"
+
+
+class TestChangeBatchAdminKinds(TestCase):
+    """
+    Non-superusers see the batches, and items, of the kinds they can manage
+    """
+
+    @classmethod
+    @typing.override
+    def setUpTestData(cls):
+        cls.actor = UserFactory.create()
+        cls.batches = {}
+        for kind in ChangeBatch.Kind:
+            batch = ChangeBatch.objects.create(
+                kind=kind,
+                actor=cls.actor,
+                auth_method=ChangeBatch.AuthMethod.SESSION,
+                reason="Test",
+            )
+            ChangeBatchItem.objects.create(
+                batch=batch,
+                index=0,
+                kind=kind,
+                action=ChangeBatchItem.Action.UPDATE,
+                target_id=1,
+            )
+            cls.batches[kind] = batch
+        # A contract move with a follow-on deadline item
+        contract_batch = cls.batches[ChangeBatch.Kind.CONTRACT]
+        ChangeBatchItem.objects.create(
+            batch=contract_batch,
+            index=1,
+            kind=ChangeBatch.Kind.DEADLINE,
+            action=ChangeBatchItem.Action.UPDATE,
+            target_id=2,
+            caused_by_item=contract_batch.items.get(index=0),
+        )
+
+    def viewer(self, *codenames: str):
+        user = UserFactory.create(is_staff=True)
+        user.user_permissions.add(
+            *Permission.objects.filter(codename__in=["view_changebatch", "view_changebatchitem", *codenames]),
+        )
+        return user
+
+    def visible_kinds(self, user) -> list[int]:
+        self.client.force_login(user)
+        response = self.client.get(reverse("admin:track_changebatch_changelist"))
+        assert response.status_code == 200
+        return sorted(batch.kind for batch in response.context["cl"].queryset)
+
+    def inline_kinds(self, user, batch: ChangeBatch) -> list[int]:
+        self.client.force_login(user)
+        response = self.client.get(reverse("admin:track_changebatch_change", args=[batch.pk]))
+        assert response.status_code == 200
+        return [item.kind for item in response.context["inline_admin_formsets"][0].formset.queryset]
+
+    def test_project_manager_sees_every_kind(self):
+        project_manager = group_member(PROJECT_MANAGER)
+        assert self.visible_kinds(project_manager) == sorted(ChangeBatch.Kind.values)
+        contract_batch = self.batches[ChangeBatch.Kind.CONTRACT]
+        assert self.inline_kinds(project_manager, contract_batch) == [ChangeBatch.Kind.CONTRACT, ChangeBatch.Kind.DEADLINE]
+
+    def test_quote_manager_sees_quote_batches(self):
+        quote_manager = group_member(QUOTE_MANAGER)
+        assert self.visible_kinds(quote_manager) == [ChangeBatch.Kind.QUOTE]
+        response = self.client.get(reverse("admin:track_changebatch_change", args=[self.batches[ChangeBatch.Kind.TASK].pk]))
+        assert response.status_code == 302
+
+    def test_items_of_other_kinds_are_hidden(self):
+        contract_manager = self.viewer("manage_contracts")
+        assert self.visible_kinds(contract_manager) == [ChangeBatch.Kind.CONTRACT]
+        assert self.inline_kinds(contract_manager, self.batches[ChangeBatch.Kind.CONTRACT]) == [ChangeBatch.Kind.CONTRACT]
+
+    def test_viewer_who_manages_nothing_sees_nothing(self):
+        assert self.visible_kinds(self.viewer()) == []
+
+    def test_superuser_sees_every_kind(self):
+        superuser = UserFactory.create(is_staff=True, is_superuser=True)
+        assert self.visible_kinds(superuser) == sorted(ChangeBatch.Kind.values)
+        contract_batch = self.batches[ChangeBatch.Kind.CONTRACT]
+        assert self.inline_kinds(superuser, contract_batch) == [ChangeBatch.Kind.CONTRACT, ChangeBatch.Kind.DEADLINE]
