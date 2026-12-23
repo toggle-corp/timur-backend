@@ -6,6 +6,8 @@ import pytest
 from django.apps import apps
 from django.contrib.auth.models import Group, Permission
 from django.core.management import CommandError, call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from apps.user import groups as groups_module
 from apps.user.factories import UserFactory
@@ -160,4 +162,21 @@ class TestSyncGroupsAfterMigrate(TestCase):
         ):
             sync_groups_after_migrate(sender=self.app_configs()[-1], using="default")
         assert "standup.publish_quote" in logs.output[0]
+        assert "standup.manage_quotes" not in group_perms(QUOTE_MANAGER)
+
+    def test_skips_until_the_auth_tables_exist(self):
+        self.drift()
+        auth_tables = {"auth_permission", "auth_group", "auth_group_permissions"}
+        tables = [table for table in connection.introspection.table_names() if table not in auth_tables]
+        with (
+            mock.patch.object(connection.introspection, "table_names", return_value=tables),
+            CaptureQueriesContext(connection) as queries,
+            self.assertLogs("apps.user.groups", "INFO") as logs,
+        ):
+            sync_groups_after_migrate(sender=self.app_configs()[-1], using="default")
+        assert not [query["sql"] for query in queries.captured_queries if "auth_" in query["sql"]]
+        assert logs.output == [
+            "INFO:apps.user.groups:Skipped syncing the admin groups: tables don't exist yet: "
+            "auth_group, auth_group_permissions, auth_permission",
+        ]
         assert "standup.manage_quotes" not in group_perms(QUOTE_MANAGER)

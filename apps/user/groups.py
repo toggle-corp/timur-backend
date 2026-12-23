@@ -7,7 +7,8 @@ import logging
 import typing
 
 from django.contrib.auth.models import Group, Permission
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.contrib.contenttypes.models import ContentType
+from django.db import DEFAULT_DB_ALIAS, connections, transaction
 
 logger = logging.getLogger(__name__)
 
@@ -156,12 +157,20 @@ def sync_groups(*, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS) -> list
 def sync_groups_after_migrate(sender, using: str = DEFAULT_DB_ALIAS, **_):
     """
     `post_migrate` receiver. Runs once per `migrate`, on the signal of the last app, when every app has created
-    its permissions. Skips with a warning when a permission of the map doesn't exist, as after a partial migrate
+    its permissions. Skips when the auth tables don't exist yet, and with a warning when a permission of the map
+    doesn't exist, as after a partial migrate
     """
     from django.apps import apps
 
     last_app = [app for app in apps.get_app_configs() if app.models_module is not None][-1]
     if sender is not last_app:
+        return
+    tables = set(connections[using].introspection.table_names())
+    missing_tables = sorted(
+        {model._meta.db_table for model in (Permission, Group, Group.permissions.through, ContentType)} - tables,
+    )
+    if missing_tables:
+        logger.info("Skipped syncing the admin groups: tables don't exist yet: %s", ", ".join(missing_tables))
         return
     try:
         changes = sync_groups(using=using)
