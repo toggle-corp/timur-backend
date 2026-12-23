@@ -34,7 +34,7 @@ Each kind has its own permission and token scope:
 | `EVENT` | `common.manage_events` | `event:write` | `planEventBatch` |
 | `QUOTE` | `standup.manage_quotes` | `quote:write` | `planQuoteBatch` |
 
-- Grant the permissions through a group in Django admin. Superusers have all of them.
+- The Project Manager group has all six permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
 - The permissions cover every user and project. A time entry batch may include the manager's own entries.
 - `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope. `applyChangeBatch` checks the same for the kind of each follow-on item: applying a contract batch that moves deadlines also needs `project.manage_deadlines` and `deadline:write`.
 - `changeBatches` and `changeBatchItems` need at least one of the six permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
@@ -726,7 +726,7 @@ To find the records an applied batch created, filter on `batch` and `action: CRE
 
 Both queries return only the batches, or items, of the kinds the user can manage. Superusers see every kind.
 
-Superusers can also see batches in Django admin (Track > Change batches): read only, with the items inline and filters for kind, actor, affected user, state and date.
+Users with `track.view_changebatch` (both groups) can also see batches in Django admin (Track > Change batches): read only, with the items inline and filters for kind, actor, affected user, state and date. As in the API, they see the batches and items of the kinds they can manage. Superusers see every kind.
 
 Edits made in Django admin don't create batches, and bulk applies create no django-reversion versions. Time entries, tasks, contracts, deadlines, events and quotes are versioned with django-reversion instead: every admin save adds a version to the record's history page, and so do the "Mark time entries as billable / non-billable" actions.
 
