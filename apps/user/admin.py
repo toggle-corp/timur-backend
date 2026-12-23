@@ -10,7 +10,8 @@ from django.db import models
 from django.http import HttpRequest
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
-from djangoql.admin import DjangoQLSearchMixin
+
+from apps.common.admin import DjangoQLSearchMixin
 
 from .models import User
 
