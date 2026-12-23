@@ -2,6 +2,8 @@ import typing
 
 import pytest
 from django.contrib import admin
+from django.contrib.admin.models import ADDITION, LogEntry
+from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages import get_messages
 from django.urls import reverse
 from djangoql.admin import DjangoQLSearchMixin as BaseDjangoQLSearchMixin
@@ -18,12 +20,15 @@ DJANGOQL_ADMINS = [
     model_admin for model_admin in admin.site._registry.values() if isinstance(model_admin, BaseDjangoQLSearchMixin)
 ]
 
-# Models no admin search reaches: they hold secrets or copies of other models' data
+# Models no admin search reaches: they hold secrets, superuser-only data or copies of other models' data
 HIDDEN_MODELS = {
     "api_token.apitoken",
     "socialaccount.socialaccount",
     "socialaccount.socialtoken",
     "socialaccount.socialapp",
+    "account.emailaddress",
+    "account.emailconfirmation",
+    "admin.logentry",
     "reversion.revision",
     "reversion.version",
 }
@@ -71,6 +76,26 @@ class TestAdminSearchOfApiTokens(TestCase):
 
         assert count == 0
         assert any("Unknown field: api_tokens" in message for message in messages)
+
+    def test_project_manager_cannot_search_users_by_admin_log(self):
+        superuser = UserFactory.create(is_staff=True, is_superuser=True)
+        LogEntry.objects.create(
+            user=superuser,
+            content_type=ContentType.objects.get_for_model(ApiToken),
+            object_id=str(self.token.pk),
+            object_repr=f"{self.token.name} ({self.token.prefix})",
+            action_flag=ADDITION,
+        )
+        self.client.force_login(group_member(PROJECT_MANAGER))
+
+        for field, query in (
+            ("logentry", f'logentry.object_repr ~ "{self.token.prefix}"'),
+            ("emailaddress", 'emailaddress.emailconfirmation.key ~ ""'),
+        ):
+            count, messages = self.search("admin:user_user_changelist", query)
+
+            assert count == 0
+            assert any(f"Unknown field: {field}" in message for message in messages), messages
 
     def test_superuser_cannot_search_tokens_by_hash(self):
         self.client.force_login(UserFactory.create(is_staff=True, is_superuser=True))
