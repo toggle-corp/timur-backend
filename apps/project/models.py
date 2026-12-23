@@ -4,7 +4,9 @@ from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
-from apps.common.models import NotArchivedFilterIndex, UserResource
+from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
+
+MANAGE_DEADLINES_PERM = "project.manage_deadlines"
 
 
 class Client(UserResource):
@@ -93,13 +95,19 @@ class Deadline(UserResource):
     )
     google_calendar_event_id = models.CharField(null=True, blank=True)
     google_calendar_html_link = models.URLField(null=True, blank=True)
+    client_id = client_id_field()
 
     # Type hints
     project_id: int
+    contract_id: int | None
     get_google_calendar_sync_status_display: typing.Callable[..., str]
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
+        constraints = [client_id_not_blank_constraint("project", "deadline")]
+        permissions = [
+            ("manage_deadlines", _("Can plan and apply bulk deadline changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):

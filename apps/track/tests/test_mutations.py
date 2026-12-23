@@ -426,7 +426,7 @@ class TestEntryBulkMutation(TestCase):
         """
         An item whose id is deleted earlier in the same request is not created again (session and token).
         """
-        token = ApiTokenFactory.create(user=self.user, scopes=[ApiTokenScope.TIME_ENTRY_WRITE.value])
+        token = ApiTokenFactory.create(user=self.user, scopes=[ApiTokenScope.MY_TIME_ENTRY_WRITE.value])
         for auth in [{}, {"HTTP_AUTHORIZATION": f"Bearer {token.secret}"}]:
             if not auth:
                 self.force_login(self.user)

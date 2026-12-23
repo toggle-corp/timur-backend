@@ -1,46 +1,42 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
+from asgiref.sync import sync_to_async
 from django.db.models import IntegerField, Sum, Value
 from django.db.models.functions import Coalesce
 from graphql import GraphQLError
-from strawberry_django.filters import apply as apply_filters
-from strawberry_django.permissions import IsSuperuser
+from strawberry_django.pagination import OffsetPaginationInput
 
-from apps.api_token.scopes import ApiTokenScope, ScopeTag, field_scope
+from apps.api_token.scopes import ApiTokenScope, field_scope
 from main.graphql.context import Info
-from utils.strawberry.paginations import CountList, pagination_field
+from utils.strawberry.paginations import CountList, get_count_list, pagination_field
 
-# from .models import TimeEntry
-# from .enums import TimeEntryDateFilterEnum
-from .filters import ContractFilter, TaskFilter, TimeEntryFilter
-from .orders import ContractOrder, TaskOrder, TimeEntryOrder
-from .types import ContractType, DailySummaryType, TaskType, TimeEntryType
-
-# from django.db import models
-
-
-# TODO: Remove
-# async def custom_time_entries_filters_apply(
-#     queryset: models.QuerySet[TimeEntry],
-#     date_gte: TimeEntryDateFilterEnum | None,
-#     date_lte: TimeEntryDateFilterEnum | None,
-# ) -> models.QuerySet:
-#     if date_gte:
-#         date_gte_value = await TimeEntryDateFilterEnum.resolve_value(date_gte)
-#         queryset = queryset.filter(date__gte=date_gte_value)
-#     if date_lte:
-#         date_lte_value = await TimeEntryDateFilterEnum.resolve_value(date_lte)
-#         queryset = queryset.filter(date__lte=date_lte_value)
-#     return queryset
-
+from . import aggregates
+from .aggregates import TimeEntryAggregateHavingInput, TimeEntryAggregateOrderInput
+from .change_batches import managed_kinds
+from .enums import TimeEntryAggregateGroupByEnum
+from .filters import ChangeBatchFilter, ChangeBatchItemFilter, ContractFilter, TaskFilter, TimeEntryFilter
+from .models import ChangeBatch, ChangeBatchItem, TimeEntry
+from .orders import ChangeBatchItemOrder, ChangeBatchOrder, ContractOrder, TaskOrder, TimeEntryOrder
+from .permissions import change_batch_managers_only, time_entry_managers_only
+from .types import (
+    ChangeBatchItemType,
+    ChangeBatchType,
+    ContractType,
+    DailySummaryType,
+    TaskType,
+    TimeEntryAggregateListType,
+    TimeEntryAggregateRowType,
+    TimeEntryType,
+)
 
 DAILY_SUMMARY_MAX_DAYS = 366
+TIME_ENTRIES_MAX_PAGINATION_LIMIT = 1000
 
-
-def superuser_only() -> IsSuperuser:
-    return IsSuperuser(message="Only superusers can access this", use_directives=False, fail_silently=False)
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 
 @strawberry.type
@@ -64,10 +60,97 @@ class PrivateQuery:
         pagination=True,
         filters=TimeEntryFilter,
         order=TimeEntryOrder,
-        description="Time entries of all users. Superusers only.",
-        extensions=[superuser_only()],
-        metadata=field_scope(ScopeTag.SESSION_ONLY),
+        max_limit=TIME_ENTRIES_MAX_PAGINATION_LIMIT,
+        description=(
+            "Time entries of all users. Superusers and users who can manage all time entries only."
+            f" Returns at most {TIME_ENTRIES_MAX_PAGINATION_LIMIT} entries per page."
+        ),
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
     )
+
+    @strawberry_django.field(
+        description=(
+            "Change batches of all users, of the kinds the user can manage. Superusers see every kind."
+            " Only users who can manage at least one kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ApiTokenScope.CHANGE_AUDIT_READ),
+    )
+    async def change_batches(
+        self,
+        info: Info,
+        filters: ChangeBatchFilter | None = strawberry.UNSET,
+        order: ChangeBatchOrder | None = strawberry.UNSET,
+        pagination: OffsetPaginationInput | None = strawberry.UNSET,
+    ) -> CountList[ChangeBatchType]:
+        kinds = await sync_to_async(managed_kinds)(typing.cast("User", info.context.request.user))
+        queryset = ChangeBatch.objects.filter(kind__in=kinds)
+        return get_count_list(ChangeBatchType, queryset, info, filters=filters, order=order, pagination=pagination)
+
+    @strawberry_django.field(
+        description=(
+            "Items of the change batches of all users, of the kinds the user can manage, by the item's own kind:"
+            " a follow-on item can be of another kind than its batch. Superusers see every kind."
+            " Only users who can manage at least one kind."
+        ),
+        extensions=[change_batch_managers_only()],
+        metadata=field_scope(ApiTokenScope.CHANGE_AUDIT_READ),
+    )
+    async def change_batch_items(
+        self,
+        info: Info,
+        filters: ChangeBatchItemFilter | None = strawberry.UNSET,
+        order: ChangeBatchItemOrder | None = strawberry.UNSET,
+        pagination: OffsetPaginationInput | None = strawberry.UNSET,
+    ) -> CountList[ChangeBatchItemType]:
+        kinds = await sync_to_async(managed_kinds)(typing.cast("User", info.context.request.user))
+        queryset = ChangeBatchItem.objects.filter(kind__in=kinds)
+        return get_count_list(ChangeBatchItemType, queryset, info, filters=filters, order=order, pagination=pagination)
+
+    @strawberry_django.field(
+        description=(
+            "Sums of the time entries of all users, grouped by up to"
+            f" {aggregates.MAX_GROUP_BY} dimensions. Superusers and users who can manage all time entries only."
+            f" dateGte..dateLte covers at most {aggregates.MAX_DAYS} days. Returns at most {aggregates.MAX_LIMIT}"
+            f" rows per page ({aggregates.DEFAULT_LIMIT} without pagination)."
+        ),
+        extensions=[time_entry_managers_only()],
+        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
+    )
+    async def time_entry_aggregates(
+        self,
+        info: Info,
+        date_gte: datetime.date,
+        date_lte: datetime.date,
+        group_by: list[TimeEntryAggregateGroupByEnum],
+        filters: TimeEntryFilter | None = None,
+        having: TimeEntryAggregateHavingInput | None = None,
+        order: typing.Annotated[
+            list[TimeEntryAggregateOrderInput] | None,
+            strawberry.argument(description="Applied in order, then the group keys ascending"),
+        ] = None,
+        pagination: OffsetPaginationInput | None = None,
+    ) -> TimeEntryAggregateListType:
+        aggregates.validate_arguments(info, date_gte, date_lte, group_by)
+        result = await sync_to_async(aggregates.aggregate_time_entries)(
+            info,
+            TimeEntry.objects.all(),
+            date_gte=date_gte,
+            date_lte=date_lte,
+            group_by=group_by,
+            filters=filters,
+            having=having,
+            order=order,
+            pagination=pagination,
+        )
+        return TimeEntryAggregateListType(
+            limit=result.limit,
+            offset=result.offset,
+            total_rows=result.total_rows,
+            rows=[TimeEntryAggregateRowType.from_row(row) for row in result.rows],
+            totals=TimeEntryAggregateRowType.from_row(result.totals),
+        )
 
     # Unbounded ----------------------------
     @strawberry_django.field(description="Return all UnArchived contracts", metadata=field_scope(ApiTokenScope.PROJECT_READ))
@@ -80,7 +163,7 @@ class PrivateQuery:
         qs = TaskType.get_queryset(None, None, info).filter(is_archived=False, contract__is_archived=False).order_by("-id")
         return [task async for task in qs]
 
-    @strawberry_django.field(metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ))
+    @strawberry_django.field(metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_READ))
     async def my_time_entries(self, info: Info, date: datetime.date) -> list[TimeEntryType]:
         qs = (
             TimeEntryType.get_queryset(None, None, info)
@@ -93,31 +176,11 @@ class PrivateQuery:
         return [time_entry async for time_entry in qs]
 
     @strawberry_django.field(
-        description="Time entries of all users. Superusers only.",
-        extensions=[superuser_only()],
-        metadata=field_scope(ScopeTag.SESSION_ONLY),
-    )
-    async def all_time_entries(
-        self,
-        info: Info,
-        filters: TimeEntryFilter,
-        # date_gte: TimeEntryDateFilterEnum | None = None,  # type: ignore[reportInvalidTypeForm]
-        # date_lte: TimeEntryDateFilterEnum | None = None,  # type: ignore[reportInvalidTypeForm]
-    ) -> list[TimeEntryType]:
-        queryset = TimeEntryType.get_queryset(None, None, info)
-        queryset = apply_filters(filters, queryset, info, None)
-        # queryset = await custom_time_entries_filters_apply(queryset, date_gte, date_lte)
-        count = await queryset.acount()
-        if count > 3000:  # TODO: Is this fine?
-            raise GraphQLError(f"Try using filters. To much data to return (Row count: {count})")
-        return [time_entry async for time_entry in queryset]
-
-    @strawberry_django.field(
         description=(
             "Return total minutes and target minutes per day for the user within the given date range"
             f" (at most {DAILY_SUMMARY_MAX_DAYS} days)."
         ),
-        metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ),
+        metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_READ, ApiTokenScope.JOURNAL_READ),
     )
     async def daily_summary(
         self,

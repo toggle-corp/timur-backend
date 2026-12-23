@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
-from apps.common.admin import UserResourceAdmin, VersionAdmin
+from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, VersionAdmin
 
 from .models import Client, Contractor, Deadline, Project
 from .tasks import sync_deadline_with_google_calendar
@@ -24,7 +24,7 @@ class ContractorAdmin(VersionAdmin, UserResourceAdmin):
     list_display = ("name",)
 
 
-@admin.action(description="Sync with google calendar")
+@admin.action(description="Sync with google calendar", permissions=["change"])
 def sync_with_google_calendar(modeladmin, request, queryset):
     to_process_qs = queryset.exclude(
         google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.SUCCESS,
@@ -34,7 +34,7 @@ def sync_with_google_calendar(modeladmin, request, queryset):
 
 
 @admin.register(Deadline)
-class DeadlineAdmin(VersionAdmin, UserResourceAdmin):
+class DeadlineAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
 
     list_display = ("name", "start_date", "end_date")

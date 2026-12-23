@@ -21,6 +21,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from main.logging import log_render_custom_field, skip_health_probe_logs
 from main.sentry import SentryConfig
+from utils.network import parse_networks
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -67,6 +68,8 @@ env = environ.Env(
     APP_FRONTEND_HOST=str,  # http://frontend.example.com
     ADDITIONAL_ALLOWED_HOST=(list, []),
     ADDITIONAL_TRUSTED_ORIGINS=(list, []),  # https://app1.example.com,https://app2.example.com
+    TRUSTED_PROXY_NETWORKS=(list, []),  # 192.0.2.10,198.51.100.0/24
+    API_TOKEN_OFFICE_NETWORKS=(list, []),  # 192.0.2.0/25,2001:db8::/48
     SESSION_COOKIE_DOMAIN=str,
     SESSION_COOKIE_AGE=(int, 1209600),  # seconds (Default: 2 weeks)
     CSRF_COOKIE_DOMAIN=str,
@@ -451,6 +454,20 @@ if APP_DOMAIN.scheme == "https":
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 CSRF_TRUSTED_ORIGINS = TIMUR_TRUSTED_ORIGINS
+
+# IPs/CIDRs of every proxy hop in front of the app: the edge reverse proxy and the ingress pods. X-Forwarded-For is
+# read only from these (apps.api_token.auth.get_client_ip). Update it whenever the proxy chain changes.
+TRUSTED_PROXY_NETWORKS = parse_networks(
+    typing.cast("list[str]", env.list("TRUSTED_PROXY_NETWORKS")),
+    "TRUSTED_PROXY_NETWORKS",
+)
+
+# IPs/CIDRs of the office network: the `office` alias of API tokens (apps.api_token.networks). Empty: `office` tokens
+# are rejected everywhere.
+API_TOKEN_OFFICE_NETWORKS = parse_networks(
+    typing.cast("list[str]", env.list("API_TOKEN_OFFICE_NETWORKS")),
+    "API_TOKEN_OFFICE_NETWORKS",
+)
 
 # https://docs.djangoproject.com/en/3.2/ref/settings/#std:setting-SESSION_COOKIE_DOMAIN
 SESSION_COOKIE_DOMAIN = env("SESSION_COOKIE_DOMAIN")

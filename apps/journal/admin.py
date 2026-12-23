@@ -4,11 +4,9 @@ from admin_auto_filters.filters import AutocompleteFilterFactory
 from django.contrib import admin
 from django.contrib.admin.utils import unquote
 from django.http import HttpRequest
-from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
-from apps.common.admin import PreventDeleteAdminMixin, VersionAdmin
-from apps.slack_availability.admin import SuperuserOnlyAdminMixin
+from apps.common.admin import DjangoQLSearchMixin, PreventDeleteAdminMixin, ReadOnlyAdminMixin, VersionAdmin
 
 from .models import Journal, JournalAvailabilityHistory
 
@@ -30,7 +28,7 @@ HISTORY_FIELDS = (
 )
 
 
-class JournalAvailabilityHistoryInline(SuperuserOnlyAdminMixin, admin.TabularInline):
+class JournalAvailabilityHistoryInline(ReadOnlyAdminMixin, admin.TabularInline):
     model = JournalAvailabilityHistory
     fields = HISTORY_FIELDS
     readonly_fields = fields
@@ -91,7 +89,7 @@ class JournalAdmin(DjangoQLSearchMixin, PreventDeleteAdminMixin, VersionAdmin):
 
 
 @admin.register(JournalAvailabilityHistory)
-class JournalAvailabilityHistoryAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+class JournalAvailabilityHistoryAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = ("journal", "user", "date", *HISTORY_FIELDS)
     list_filter = (
         ("journal__date", DateRangeQuickSelectListFilterBuilder()),
