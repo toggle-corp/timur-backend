@@ -99,7 +99,7 @@ def set_billable(request, queryset, is_billable: bool) -> int:
     return updated
 
 
-@admin.action(description="Mark time entries as non-billable")
+@admin.action(description="Mark time entries as non-billable", permissions=["change"])
 def flag_as_non_billable(modeladmin, request, queryset):
     updated = set_billable(request, queryset, False)
     modeladmin.message_user(
@@ -114,7 +114,7 @@ def flag_as_non_billable(modeladmin, request, queryset):
     )
 
 
-@admin.action(description="Mark time entries as billable")
+@admin.action(description="Mark time entries as billable", permissions=["change"])
 def flag_as_billable(modeladmin, request, queryset):
     updated = set_billable(request, queryset, True)
     modeladmin.message_user(
