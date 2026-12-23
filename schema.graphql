@@ -87,6 +87,7 @@ type AppEnumCollectionApiTokenScopes {
   action: String!
   resourceLabel: String!
   resourceDescription: String!
+  requiredPermission: String
 }
 
 type AppEnumCollectionApiTokenStatus {

@@ -26,14 +26,27 @@ def get_enum_extra_fields(Enum) -> tuple[str, ...]:
     return getattr(Enum, "__enum_collection_fields__", ())
 
 
+def get_enum_optional_fields(Enum) -> tuple[str, ...]:
+    """
+    Like `get_enum_extra_fields`, for fields that some members leave empty (None), declared as
+    `__enum_collection_optional_fields__ = ("required_permission", ...)`.
+    """
+    return getattr(Enum, "__enum_collection_optional_fields__", ())
+
+
 class AppEnumData:
     def __init__(self, enum):
         self.enum = enum
         self.extra_fields = get_enum_extra_fields(type(enum))
+        self.optional_fields = get_enum_optional_fields(type(enum))
 
     def __getattr__(self, name):
-        if name != "extra_fields" and name in self.extra_fields:
-            return str(getattr(self.enum, name))
+        if name not in ("extra_fields", "optional_fields"):
+            if name in self.extra_fields:
+                return str(getattr(self.enum, name))
+            if name in self.optional_fields:
+                value = getattr(self.enum, name)
+                return None if value is None else str(value)
         raise AttributeError(name)
 
     @property
@@ -64,6 +77,7 @@ def generate_type_for_enum(name, Enum):
         ("key", Enum),
         ("label", str),
         *((field_name, str) for field_name in get_enum_extra_fields(Enum)),
+        *((field_name, str | None) for field_name in get_enum_optional_fields(Enum)),
     ]
     return type_scope(ScopeTag.NO_SCOPE)(
         strawberry.type(

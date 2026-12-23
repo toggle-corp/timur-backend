@@ -67,6 +67,7 @@ class ApiTokenScope(models.TextChoices):
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
+    __enum_collection_optional_fields__ = ("required_permission",)
 
     @property
     def description(self) -> str:
@@ -88,6 +89,15 @@ class ApiTokenScope(models.TextChoices):
     @property
     def resource_description(self) -> str:
         return str(API_TOKEN_RESOURCES[self.resource][1])
+
+    @property
+    def required_permission(self) -> str | None:
+        """
+        What the token's user must be allowed to do for this scope to work, e.g. "Manage tasks". None when any
+        user can use it.
+        """
+        permission = API_TOKEN_SCOPE_PERMISSIONS.get(self)
+        return None if permission is None else str(permission[1])
 
 
 API_TOKEN_SCOPE_DESCRIPTIONS = {
@@ -183,6 +193,34 @@ API_TOKEN_RESOURCES = {
         _(
             "Leave and work-from-home days of every user. Only for users with the permission to manage all time entries.",
         ),
+    ),
+}
+
+
+# Scopes that only work for users with a permission: (Django permissions, any one of which is enough; what they
+# let the user do)
+# NOTE: Permissions are written out rather than imported, as the models of these apps import this module
+_MANAGE_ALL_TIME_ENTRIES = (("track.manage_all_time_entries",), _("Manage all time entries"))
+API_TOKEN_SCOPE_PERMISSIONS = {
+    ApiTokenScope.TASK_WRITE: (("track.manage_tasks",), _("Manage tasks")),
+    ApiTokenScope.CONTRACT_WRITE: (("track.manage_contracts",), _("Manage contracts")),
+    ApiTokenScope.DEADLINE_WRITE: (("project.manage_deadlines",), _("Manage deadlines")),
+    ApiTokenScope.EVENT_WRITE: (("common.manage_events",), _("Manage events")),
+    ApiTokenScope.QUOTE_WRITE: (("standup.manage_quotes",), _("Manage quotes")),
+    ApiTokenScope.TIME_ENTRY_READ: _MANAGE_ALL_TIME_ENTRIES,
+    ApiTokenScope.TIME_ENTRY_WRITE: _MANAGE_ALL_TIME_ENTRIES,
+    ApiTokenScope.LEAVE_READ: _MANAGE_ALL_TIME_ENTRIES,
+    # Same permissions as `change_batch_managers_only` in apps/track/permissions.py
+    ApiTokenScope.CHANGE_AUDIT_READ: (
+        (
+            "track.manage_all_time_entries",
+            "track.manage_tasks",
+            "track.manage_contracts",
+            "project.manage_deadlines",
+            "common.manage_events",
+            "standup.manage_quotes",
+        ),
+        _("Manage time entries, tasks, contracts, deadlines, events or quotes"),
     ),
 }
 
