@@ -1,8 +1,11 @@
 import datetime
 
+from django.contrib.auth.models import Permission
 from django.utils import timezone
 
 from apps.api_token.factories import ApiTokenFactory
+from apps.api_token.scopes import API_TOKEN_SCOPE_PERMISSIONS, ApiTokenScope
+from apps.track.permissions import CHANGE_BATCH_PERMS
 from apps.user.factories import UserFactory
 from main.tests import TestCase
 
@@ -110,6 +113,35 @@ class TestMyApiTokens(TestCase):
             "CHANGE_AUDIT_READ": ("change_audit", "read", "Change audit"),
             "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
         }
+
+    def test_scope_enum_has_required_permission(self):
+        items = self.query_check("query { enums { ApiTokenScopes { key requiredPermission } } }")["data"]["enums"][
+            "ApiTokenScopes"
+        ]
+        assert {item["key"]: item["requiredPermission"] for item in items if item["requiredPermission"]} == {
+            "TASK_WRITE": "Manage tasks",
+            "CONTRACT_WRITE": "Manage contracts",
+            "DEADLINE_WRITE": "Manage deadlines",
+            "EVENT_WRITE": "Manage events",
+            "QUOTE_WRITE": "Manage quotes",
+            "TIME_ENTRY_READ": "Manage all time entries",
+            "TIME_ENTRY_WRITE": "Manage all time entries",
+            "LEAVE_READ": "Manage all time entries",
+            "CHANGE_AUDIT_READ": "Manage time entries, tasks, contracts, deadlines, events or quotes",
+        }
+
+    def test_scope_permissions_exist(self):
+        for permissions, _label in API_TOKEN_SCOPE_PERMISSIONS.values():
+            for permission in permissions:
+                app_label, codename = permission.split(".")
+                assert Permission.objects.filter(
+                    content_type__app_label=app_label,
+                    codename=codename,
+                ).exists(), permission
+
+    def test_change_audit_permissions_match_its_query(self):
+        permissions, _label = API_TOKEN_SCOPE_PERMISSIONS[ApiTokenScope.CHANGE_AUDIT_READ]
+        assert set(permissions) == set(CHANGE_BATCH_PERMS)
 
     def test_network_enum(self):
         content = self.query_check("query { enums { ApiTokenAllowedNetworks { key label } } }")
