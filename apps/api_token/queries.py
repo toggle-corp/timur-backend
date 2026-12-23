@@ -1,4 +1,5 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
@@ -11,6 +12,9 @@ from main.graphql.context import Info
 from .enums import ApiTokenScopeEnum
 from .scopes import ApiTokenScope, ScopeTag, field_scope, get_usable_scopes
 from .types import ApiTokenType
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 HIDE_AFTER_DAYS = 30
 
@@ -40,6 +44,7 @@ class PrivateQuery:
         description="Scopes that work for you. The others need a permission you don't have (see requiredPermission).",
         metadata=field_scope(ScopeTag.SESSION_ONLY),
     )
-    async def my_usable_api_token_scopes(self, info: Info) -> list[ApiTokenScopeEnum]:
-        scopes: list[ApiTokenScope] = await sync_to_async(get_usable_scopes)(info.context.request.user)
+    async def my_usable_api_token_scopes(self, info: Info) -> list[ApiTokenScopeEnum]:  # type: ignore[reportInvalidTypeForm]
+        user = typing.cast("User", info.context.request.user)
+        scopes: list[ApiTokenScope] = await sync_to_async(get_usable_scopes)(user)
         return scopes  # type: ignore[reportReturnType]
