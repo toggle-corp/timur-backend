@@ -7,6 +7,7 @@ from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import API_TOKEN_SCOPE_PERMISSIONS, ApiTokenScope
 from apps.track.permissions import CHANGE_BATCH_PERMS
 from apps.user.factories import UserFactory
+from apps.user.models import User
 from main.tests import TestCase
 
 
@@ -142,6 +143,26 @@ class TestMyApiTokens(TestCase):
     def test_change_audit_permissions_match_its_query(self):
         permissions, _label = API_TOKEN_SCOPE_PERMISSIONS[ApiTokenScope.CHANGE_AUDIT_READ]
         assert set(permissions) == set(CHANGE_BATCH_PERMS)
+
+    def test_usable_scopes(self):
+        query = "query { private { myUsableApiTokenScopes } }"
+        needs_permission = {scope.name for scope in API_TOKEN_SCOPE_PERMISSIONS}
+        all_scopes = {scope.name for scope in ApiTokenScope}
+
+        user = UserFactory.create()
+        self.force_login(user)
+        assert set(self.query_check(query)["data"]["private"]["myUsableApiTokenScopes"]) == (all_scopes - needs_permission)
+
+        user.user_permissions.add(Permission.objects.get(codename="manage_tasks"))
+        user = User.objects.get(pk=user.pk)  # Clears the permission cache
+        self.force_login(user)
+        assert set(self.query_check(query)["data"]["private"]["myUsableApiTokenScopes"]) == (
+            all_scopes - needs_permission | {"TASK_WRITE", "CHANGE_AUDIT_READ"}
+        )
+
+        superuser = UserFactory.create(is_superuser=True)
+        self.force_login(superuser)
+        assert set(self.query_check(query)["data"]["private"]["myUsableApiTokenScopes"]) == all_scopes
 
     def test_network_enum(self):
         content = self.query_check("query { enums { ApiTokenAllowedNetworks { key label } } }")
