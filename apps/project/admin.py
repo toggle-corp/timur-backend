@@ -24,7 +24,7 @@ class ContractorAdmin(VersionAdmin, UserResourceAdmin):
     list_display = ("name",)
 
 
-@admin.action(description="Sync with google calendar")
+@admin.action(description="Sync with google calendar", permissions=["change"])
 def sync_with_google_calendar(modeladmin, request, queryset):
     to_process_qs = queryset.exclude(
         google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.SUCCESS,

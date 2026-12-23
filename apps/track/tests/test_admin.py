@@ -1,11 +1,18 @@
+import datetime
 import typing
+from unittest import mock
 
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 from reversion.models import Version
 from ulid import ULID
 
+from apps.common import admin as common_admin
+from apps.common.factories import EventFactory
+from apps.common.models import Event
+from apps.project import admin as project_admin
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
+from apps.project.models import Deadline
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 from apps.user.factories import UserFactory, group_member
@@ -132,6 +139,95 @@ class TestTimeEntryAdmin(TestCase):
         billable.refresh_from_db()
         assert billable.is_billable is True
         assert [version.field_dict["is_billable"] for version in self.versions(billable)] == [False, True]
+
+
+class TestAdminActionPermissions(TestCase):
+    """
+    Bulk actions need the change permission of the model
+    """
+
+    @classmethod
+    @typing.override
+    def setUpTestData(cls):
+        cls.user = UserFactory.create()
+        ur_kwargs = dict(created_by=cls.user, modified_by=cls.user)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(**ur_kwargs),
+            contractor=ContractorFactory.create(**ur_kwargs),
+            **ur_kwargs,
+        )
+        task = TaskFactory.create(contract=ContractFactory.create(project=project, **ur_kwargs), **ur_kwargs)
+        cls.time_entry = TimeEntryFactory.create(user=cls.user, task=task, date="2024-01-10", is_billable=True)
+        cls.event = EventFactory.create(
+            start_date=datetime.date(2026, 12, 24),
+            end_date=datetime.date(2026, 12, 25),
+            google_calendar_sync_status=Event.GoogleCalendarSyncStatus.PENDING,
+            **ur_kwargs,
+        )
+        cls.deadline = Deadline.objects.create(
+            project=project,
+            name="Release",
+            start_date=datetime.date(2026, 12, 1),
+            end_date=datetime.date(2026, 12, 31),
+            google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.PENDING,
+            **ur_kwargs,
+        )
+
+    @staticmethod
+    def staff_with(*codenames: str):
+        staff = UserFactory.create(is_staff=True)
+        staff.user_permissions.add(*Permission.objects.filter(codename__in=codenames))
+        return staff
+
+    def action_names(self, changelist: str) -> list[str]:
+        response = self.client.get(reverse(changelist))
+        assert response.status_code == 200
+        action_form = response.context["action_form"]
+        return [name for name, _ in action_form.fields["action"].choices if name] if action_form else []
+
+    def run_actions(self):
+        self.client.post(
+            reverse("admin:track_timeentry_changelist"),
+            {"action": "flag_as_non_billable", "_selected_action": [self.time_entry.pk]},
+        )
+        for changelist, pk in (
+            ("admin:common_event_changelist", self.event.pk),
+            ("admin:project_deadline_changelist", self.deadline.pk),
+        ):
+            self.client.post(reverse(changelist), {"action": "sync_with_google_calendar", "_selected_action": [pk]})
+
+    def test_view_permission_is_not_enough(self):
+        self.client.force_login(self.staff_with("view_timeentry", "view_event", "view_deadline"))
+        assert self.action_names("admin:track_timeentry_changelist") == []
+        assert self.action_names("admin:common_event_changelist") == []
+        assert self.action_names("admin:project_deadline_changelist") == []
+        with (
+            mock.patch.object(common_admin, "sync_event_with_google_calendar") as sync_event,
+            mock.patch.object(project_admin, "sync_deadline_with_google_calendar") as sync_deadline,
+        ):
+            self.run_actions()
+        assert sync_event.call_count == 0
+        assert sync_deadline.call_count == 0
+        self.time_entry.refresh_from_db()
+        assert self.time_entry.is_billable is True
+
+    def test_change_permission_runs_the_actions(self):
+        self.client.force_login(group_member(PROJECT_MANAGER))
+        assert self.action_names("admin:track_timeentry_changelist") == ["flag_as_non_billable", "flag_as_billable"]
+        assert self.action_names("admin:common_event_changelist") == ["delete_selected", "sync_with_google_calendar"]
+        assert self.action_names("admin:project_deadline_changelist") == [
+            "delete_selected",
+            "sync_with_google_calendar",
+        ]
+        with (
+            mock.patch.object(common_admin, "sync_event_with_google_calendar") as sync_event,
+            mock.patch.object(project_admin, "sync_deadline_with_google_calendar") as sync_deadline,
+        ):
+            self.run_actions()
+        sync_event.assert_called_once_with(self.event)
+        sync_deadline.assert_called_once_with(self.deadline)
+        self.time_entry.refresh_from_db()
+        assert self.time_entry.is_billable is False
 
 
 class TestTaskAndContractAdminClientId(TestCase):
