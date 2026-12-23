@@ -1,23 +1,69 @@
 import typing
 
 from django.contrib import admin
+from django.contrib.admin.utils import unquote
 from django.contrib.admin.widgets import AdminTextInputWidget
+from django.contrib.auth import get_permission_codename
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.http import HttpRequest
+from django.shortcuts import get_object_or_404
 from django.utils.html import format_html
 from django.utils.translation import gettext
 from djangoql.admin import DjangoQLSearchMixin
 from reversion.admin import VersionAdmin as OgVersionAdmin
+from reversion.models import Version, VersionQuerySet
 
 from .models import Event, UserResource
 from .tasks import sync_event_with_google_calendar
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 
 
 # -- Abstracts
 class VersionAdmin(OgVersionAdmin):
+    """
+    Revert and recover act only on versions of this admin's model. Reverting a revision restores every object
+    in it, so a non-superuser needs the permission for every model in the revision
+    """
+
     history_latest_first = True
+
+    @staticmethod
+    def _versions() -> VersionQuerySet:
+        return typing.cast("VersionQuerySet", Version.objects.all())
+
+    def _check_revision_permission(self, request: HttpRequest, version: Version, action: str):
+        user = typing.cast("User", request.user)
+        if user.is_superuser:
+            return
+        content_type_ids = version.revision.version_set.values_list("content_type", flat=True)
+        for content_type in ContentType.objects.filter(pk__in=content_type_ids):
+            model = content_type.model_class()
+            if model is None:
+                raise PermissionDenied
+            perm = f"{model._meta.app_label}.{get_permission_codename(action, model._meta)}"
+            if not user.has_perm(perm):
+                raise PermissionDenied
+
+    @typing.override
+    def recover_view(self, request, version_id, extra_context=None):
+        version = get_object_or_404(self._versions().get_for_model(self.model), pk=version_id)
+        self._check_revision_permission(request, version, "add")
+        return super().recover_view(request, version_id, extra_context)
+
+    @typing.override
+    def revision_view(self, request, object_id, version_id, extra_context=None):
+        version = get_object_or_404(
+            self._versions().get_for_object_reference(self.model, unquote(object_id)),
+            pk=version_id,
+        )
+        self._check_revision_permission(request, version, "change")
+        return super().revision_view(request, object_id, version_id, extra_context)
 
 
 class ClientIdWidget(AdminTextInputWidget):
