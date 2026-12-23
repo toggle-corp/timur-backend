@@ -1,5 +1,6 @@
 import typing
 
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib import admin
 from django.contrib.admin.utils import unquote
 from django.contrib.admin.widgets import AdminTextInputWidget
@@ -11,9 +12,12 @@ from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils.html import format_html
 from django.utils.translation import gettext
-from djangoql.admin import DjangoQLSearchMixin
+from djangoql.admin import DjangoQLSearchMixin as BaseDjangoQLSearchMixin
+from djangoql.schema import DjangoQLSchema
 from reversion.admin import VersionAdmin as OgVersionAdmin
-from reversion.models import Version, VersionQuerySet
+from reversion.models import Revision, Version, VersionQuerySet
+
+from apps.api_token.models import ApiToken
 
 from .models import Event, UserResource
 from .tasks import sync_event_with_google_calendar
@@ -25,6 +29,29 @@ DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 
 
 # -- Abstracts
+class AdminDjangoQLSchema(DjangoQLSchema):
+    """
+    DjangoQL schema of the admin search. Leaves out API tokens, social login accounts, tokens and apps, and the
+    version history (it holds copies of other models' data), so a search can't reach them through a relation.
+    The base schema already leaves out `password`
+    """
+
+    exclude = (ApiToken, SocialAccount, SocialToken, SocialApp, Revision, Version)
+    # Model -> field names the search leaves out
+    hidden_fields: typing.ClassVar[dict[type[models.Model], frozenset[str]]] = {
+        ApiToken: frozenset({"hash"}),
+    }
+
+    @typing.override
+    def get_fields(self, model):
+        hidden = self.hidden_fields.get(model, frozenset())
+        return [name for name in super().get_fields(model) if name not in hidden]
+
+
+class DjangoQLSearchMixin(BaseDjangoQLSearchMixin):
+    djangoql_schema = AdminDjangoQLSchema
+
+
 class VersionAdmin(OgVersionAdmin):
     """
     Revert and recover act only on versions of this admin's model. Reverting a revision restores every object

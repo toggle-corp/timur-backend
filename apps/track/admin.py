@@ -7,11 +7,11 @@ from django.contrib import admin, messages
 from django.db import models, transaction
 from django.http import HttpRequest
 from django.utils.translation import ngettext
-from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
 from apps.common.admin import (
     ClientIdAdminMixin,
+    DjangoQLSearchMixin,
     ReadOnlyAdminMixin,
     UserResourceAdmin,
     UserResourceTabularInline,

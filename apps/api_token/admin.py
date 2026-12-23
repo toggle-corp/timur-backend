@@ -7,7 +7,8 @@ from django.http import HttpRequest
 from django.utils import timezone
 from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
-from djangoql.admin import DjangoQLSearchMixin
+
+from apps.common.admin import AdminDjangoQLSchema, DjangoQLSearchMixin
 
 from .models import ApiToken
 from .networks import ApiTokenNetwork
@@ -58,6 +59,14 @@ class NetworkFilter(admin.SimpleListFilter):
         return queryset
 
 
+class ApiTokenDjangoQLSchema(AdminDjangoQLSchema):
+    """
+    Admin search schema that starts at API tokens. The token hash stays out
+    """
+
+    exclude = tuple(model for model in AdminDjangoQLSchema.exclude if model is not ApiToken)
+
+
 @admin.register(ApiToken)
 class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
     """
@@ -100,6 +109,7 @@ class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
     )
     readonly_fields = fields
     actions = ("revoke_tokens",)
+    djangoql_schema = ApiTokenDjangoQLSchema
     list_select_related = ("user",)
 
     @admin.display(description=_("Status"))

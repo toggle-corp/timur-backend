@@ -4,10 +4,9 @@ from admin_auto_filters.filters import AutocompleteFilterFactory
 from django.contrib import admin
 from django.contrib.admin.utils import unquote
 from django.http import HttpRequest
-from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
-from apps.common.admin import PreventDeleteAdminMixin, ReadOnlyAdminMixin, VersionAdmin
+from apps.common.admin import DjangoQLSearchMixin, PreventDeleteAdminMixin, ReadOnlyAdminMixin, VersionAdmin
 
 from .models import Journal, JournalAvailabilityHistory
 
