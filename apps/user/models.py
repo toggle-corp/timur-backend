@@ -43,6 +43,16 @@ class User(AbstractUser):
     slack_user_id = models.CharField(max_length=20, null=True, blank=True)
     assign_for_standup = models.BooleanField(default=True)
 
+    # Context for managers and agents, visible to the person too
+    focus_areas = models.TextField(blank=True, help_text=_("Projects and areas the person focuses on now."))
+    skills = models.TextField(blank=True, help_text=_("Languages, tools and domains the person knows well."))
+    growing_into = models.TextField(blank=True, help_text=_("Areas the person wants to grow into."))
+    responsibilities = models.TextField(blank=True, help_text=_("Responsibilities beyond project work."))
+    notes = models.TextField(blank=True)
+
+    class Meta(AbstractUser.Meta):  # type: ignore [reportIncompatibleVariableOverride]
+        permissions = [("view_user_context", "Can view the context fields of other users")]
+
     objects: CustomUserManager = CustomUserManager()  # type: ignore[reportAssignmentType]
 
     pk: int

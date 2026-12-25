@@ -52,9 +52,38 @@ class UserBaseType:
         return await info.context.dl.journal.load_user_work_from_home_today.load(user.pk)
 
 
+PEOPLE_CONTEXT = field_scope(ApiTokenScope.PEOPLE_CONTEXT_READ)
+
+
+def can_view_context(viewer, user: User) -> bool:
+    """The person themself, and people with the permission to view other users' context."""
+    return viewer.is_authenticated and (viewer.pk == user.pk or viewer.has_perm("user.view_user_context"))
+
+
+def context_field(name: str):
+    """A context text field of the user: None for viewers who may not see it, and for an empty value."""
+
+    async def resolver(root: strawberry.Parent[User], info: Info) -> str | None:
+        viewer = info.context.request.user
+        allowed = await sync_to_async(can_view_context)(viewer, root)
+        return (getattr(root, name) or None) if allowed else None
+
+    resolver.__name__ = name
+    return strawberry.field(resolver=resolver, metadata=PEOPLE_CONTEXT)
+
+
 @type_scope(ApiTokenScope.USER_READ)
 @strawberry_django.type(User)
-class UserType(UserBaseType): ...
+class UserType(UserBaseType):
+    is_active: strawberry.auto
+    date_joined: strawberry.auto
+    left_on: strawberry.auto
+
+    focus_areas = context_field("focus_areas")
+    skills = context_field("skills")
+    growing_into = context_field("growing_into")
+    responsibilities = context_field("responsibilities")
+    notes = context_field("notes")
 
 
 @type_scope(ScopeTag.ROOT)
@@ -64,6 +93,12 @@ class UserMeType(UserBaseType):
     email: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
     is_staff: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
     is_superuser: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
+
+    focus_areas = context_field("focus_areas")
+    skills = context_field("skills")
+    growing_into = context_field("growing_into")
+    responsibilities = context_field("responsibilities")
+    notes = context_field("notes")
 
     @strawberry.field(metadata=field_scope(ApiTokenScope.JOURNAL_READ, ApiTokenScope.EVENT_READ))
     async def my_last_working_date(self) -> datetime.date:

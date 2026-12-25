@@ -158,6 +158,16 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
             },
         ),
         (_("Important dates"), {"fields": ("last_login", "date_joined", "left_on")}),
+        (
+            _("Context"),
+            {
+                "description": _(
+                    "Visible to the person, to people with the permission to view other users' context, and to"
+                    " their agents.",
+                ),
+                "fields": ("focus_areas", "skills", "growing_into", "responsibilities", "notes"),
+            },
+        ),
     )
     add_fieldsets = (
         (

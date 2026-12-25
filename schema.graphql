@@ -1873,6 +1873,11 @@ type UserMeType implements UserBaseType {
   email: String!
   isStaff: Boolean!
   isSuperuser: Boolean!
+  focusAreas: String
+  skills: String
+  growingInto: String
+  responsibilities: String
+  notes: String
   myLastWorkingDate: Date!
   loginExpire: DateTime
 }
@@ -1906,6 +1911,14 @@ type UserType implements UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+  isActive: Boolean!
+  dateJoined: DateTime!
+  leftOn: Date
+  focusAreas: String
+  skills: String
+  growingInto: String
+  responsibilities: String
+  notes: String
 }
 
 type UserTypeCountList {
