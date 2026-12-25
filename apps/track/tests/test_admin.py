@@ -3,6 +3,8 @@ import typing
 from unittest import mock
 
 from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from reversion.models import Version
 from ulid import ULID
@@ -12,7 +14,7 @@ from apps.common.factories import EventFactory
 from apps.common.models import Event
 from apps.project import admin as project_admin
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Deadline
+from apps.project.models import Deadline, ProjectRepository
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 from apps.user.factories import UserFactory, group_member
@@ -258,6 +260,8 @@ class TestTaskAndContractAdminClientId(TestCase):
                 "project": self.project.pk,
                 "tasks-TOTAL_FORMS": 0,
                 "tasks-INITIAL_FORMS": 0,
+                "changes-TOTAL_FORMS": 0,
+                "changes-INITIAL_FORMS": 0,
             }
         else:
             data = {"name": "Review", "contract": self.contract.pk}
@@ -473,3 +477,40 @@ class TestChangeBatchAdminKinds(TestCase):
         assert self.visible_kinds(superuser) == sorted(ChangeBatch.Kind.values)
         contract_batch = self.batches[ChangeBatch.Kind.CONTRACT]
         assert self.inline_kinds(superuser, contract_batch) == [ChangeBatch.Kind.CONTRACT, ChangeBatch.Kind.DEADLINE]
+
+
+class TestTaskRepositoryAdmin(TestCase):
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        user = UserFactory.create(is_staff=True, is_superuser=True)
+        self.client.force_login(user)
+        self.ur = dict(created_by=user, modified_by=user)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(**self.ur),
+            contractor=ContractorFactory.create(**self.ur),
+            **self.ur,
+        )
+        self.contract = ContractFactory.create(project=project, **self.ur)
+        self.repository = ProjectRepository.objects.create(project=project, url="https://github.com/org/api", **self.ur)
+
+    def test_task_with_a_repository_needs_a_contract(self):
+        response = self.client.post(
+            reverse("admin:track_task_add"),
+            {"name": "Booking page", "contract": "", "repository": self.repository.pk},
+        )
+        assert response.status_code == 200
+        assert "contract" in response.context["adminform"].form.errors
+        assert not Task.objects.exists()
+
+    def _repository_queries(self) -> int:
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse("admin:track_contract_change", args=[self.contract.pk]))
+        assert response.status_code == 200
+        return sum("project_projectrepository" in query["sql"] for query in queries.captured_queries)
+
+    def test_contract_page_reads_repositories_independent_of_the_number_of_tasks(self):
+        TaskFactory.create(contract=self.contract, **self.ur)
+        before = self._repository_queries()
+        TaskFactory.create_batch(5, contract=self.contract, **self.ur)
+        assert self._repository_queries() == before

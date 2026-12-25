@@ -9,10 +9,10 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import ChangeBatch, ChangeBatchItem, Contract, Task
+from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task
 
 if typing.TYPE_CHECKING:
-    from .types import ChangeBatchItemType, ContractType, TaskType
+    from .types import ChangeBatchItemType, ContractChangeType, ContractType, TaskType
 
 
 def load_task(keys: list[int]) -> list["TaskType"]:
@@ -69,6 +69,13 @@ def load_restored_by_item_id(keys: list[int]) -> list[int | None]:
     return [restored_by.get(key) for key in keys]
 
 
+def load_contract_changes(keys: list[int]) -> list[list["ContractChangeType"]]:
+    _map = defaultdict(list)
+    for obj in ContractChange.objects.filter(contract__in=keys):
+        _map[obj.contract_id].append(obj)
+    return [_map.get(key, []) for key in keys]
+
+
 class TrackDataLoader:
     @cached_property
     def load_task(self):
@@ -93,3 +100,7 @@ class TrackDataLoader:
     @cached_property
     def load_restored_by_item_id(self):
         return DataLoader(load_fn=sync_to_async(load_restored_by_item_id))
+
+    @cached_property
+    def load_contract_changes(self):
+        return DataLoader(load_fn=sync_to_async(load_contract_changes))

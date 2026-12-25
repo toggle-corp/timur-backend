@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.api_token.models import ApiToken
 from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
-from apps.project.models import Project
+from apps.project.models import Project, ProjectRepository
 from apps.user.models import User
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
@@ -19,12 +19,42 @@ MANAGE_CONTRACTS_PERM = "track.manage_contracts"
 
 # TODO: Move this to project?
 class Contract(UserResource):
+    class Kind(models.IntegerChoices):
+        TIME_AND_MATERIALS = 1, _("Time and materials")
+        FIXED_PRICE = 2, _("Fixed price")
+        RETAINER = 3, _("Retainer")
+        INTERNAL = 4, _("Internal")
+
+    class Status(models.IntegerChoices):
+        PROPOSED = 1, _("Proposed")
+        ACTIVE = 2, _("Active")
+        ON_HOLD = 3, _("On hold")
+        DONE = 4, _("Done")
+        # A proposal the client turned down
+        LOST = 5, _("Lost")
+
     name = models.CharField(max_length=225)
     description = models.TextField(blank=True)
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="contracts")
     total_estimated_hours = models.FloatField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)
     client_id = client_id_field()
+    kind = models.PositiveSmallIntegerField(choices=Kind.choices, null=True, blank=True)
+    status = models.PositiveSmallIntegerField(choices=Status.choices, null=True, blank=True)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    contracted_hours = models.FloatField(
+        null=True,
+        blank=True,
+        help_text=_("Hours agreed with the client, when they differ from the estimate."),
+    )
+
+    # Context for people and agents working on the contract
+    scope = models.TextField(blank=True, help_text=_("What the contract covers."))
+    out_of_scope = models.TextField(blank=True, help_text=_("What the contract does not cover."))
+    definition_of_done = models.TextField(blank=True, help_text=_("When the client considers the work done."))
+    client_expectations = models.TextField(blank=True, help_text=_("What the client expects beyond the scope."))
+    notes = models.TextField(blank=True)
 
     project_id: int
     tasks: models.QuerySet["Task"]
@@ -41,6 +71,30 @@ class Contract(UserResource):
         # NOTE: N+1
         return f"{self.project.name} -> {self.name} ({self.total_estimated_hours} hours)"
 
+    @typing.override
+    def clean(self):
+        super().clean()
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError({"end_date": _("The end date can't be before the start date.")})
+
+
+class ContractChange(UserResource):
+    """A change to the hours of a contract: what was added or removed, when and why."""
+
+    contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name="changes")
+    date = models.DateField()
+    hours = models.FloatField(help_text=_("Hours added (positive) or removed (negative)."))
+    reason = models.TextField()
+
+    contract_id: int
+
+    class Meta:  # type: ignore [reportIncompatibleVariableOverride]
+        ordering = ("date", "id")
+
+    @typing.override
+    def __str__(self):
+        return f"{self.date}: {self.hours:+g} h"
+
 
 # TODO: Move this to project?
 class Task(UserResource):
@@ -49,8 +103,16 @@ class Task(UserResource):
     estimated_hours = models.FloatField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)
     client_id = client_id_field()
+    repository = models.ForeignKey(
+        ProjectRepository,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
+    )
 
     contract_id: int
+    repository_id: int | None
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
@@ -62,6 +124,13 @@ class Task(UserResource):
     @typing.override
     def __str__(self):
         return self.name
+
+    @typing.override
+    def clean(self):
+        super().clean()
+        # A form without a contract is cleaned too, to report the missing contract
+        if self.repository_id and self.contract_id and self.repository.project_id != self.contract.project_id:
+            raise ValidationError({"repository": _("The repository belongs to another project.")})
 
 
 class TimeEntry(models.Model):

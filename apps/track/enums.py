@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.common.models import Event
 from utils.strawberry.enums import get_enum_name_from_django_field
 
-from .models import ChangeBatch, ChangeBatchItem, TimeEntry
+from .models import ChangeBatch, ChangeBatchItem, Contract, TimeEntry
 
 TimeEntryTypeEnum = strawberry.enum(TimeEntry.Type, name="TimeEntryTypeEnum")
 TimeEntryStatusEnum = strawberry.enum(TimeEntry.Status, name="TimeEntryStatusEnum")
@@ -16,6 +16,8 @@ ChangeBatchKindEnum = strawberry.enum(ChangeBatch.Kind, name="ChangeBatchKindEnu
 ChangeBatchStateEnum = strawberry.enum(ChangeBatch.State, name="ChangeBatchStateEnum")
 ChangeBatchAuthMethodEnum = strawberry.enum(ChangeBatch.AuthMethod, name="ChangeBatchAuthMethodEnum")
 ChangeBatchItemActionEnum = strawberry.enum(ChangeBatchItem.Action, name="ChangeBatchItemActionEnum")
+ContractKindEnum = strawberry.enum(Contract.Kind, name="ContractKindEnum")
+ContractStatusEnum = strawberry.enum(Contract.Status, name="ContractStatusEnum")
 
 
 logger = logging.getLogger(__name__)
@@ -47,6 +49,8 @@ enum_map = {
         (ChangeBatch.applied_auth_method, ChangeBatchAuthMethodEnum),
         (ChangeBatchItem.kind, ChangeBatchKindEnum),
         (ChangeBatchItem.action, ChangeBatchItemActionEnum),
+        (Contract.kind, ContractKindEnum),
+        (Contract.status, ContractStatusEnum),
     )
 }
 

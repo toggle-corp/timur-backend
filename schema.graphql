@@ -69,6 +69,8 @@ type AppEnumCollection {
   ChangeBatchAppliedAuthMethod: [AppEnumCollectionChangeBatchAppliedAuthMethod!]!
   ChangeBatchItemKind: [AppEnumCollectionChangeBatchItemKind!]!
   ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
+  ContractKind: [AppEnumCollectionContractKind!]!
+  ContractStatus: [AppEnumCollectionContractStatus!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ProjectRepositoryPurpose: [AppEnumCollectionProjectRepositoryPurpose!]!
@@ -125,6 +127,16 @@ type AppEnumCollectionChangeBatchKind {
 
 type AppEnumCollectionChangeBatchState {
   key: ChangeBatchStateEnum!
+  label: String!
+}
+
+type AppEnumCollectionContractKind {
+  key: ContractKindEnum!
+  label: String!
+}
+
+type AppEnumCollectionContractStatus {
+  key: ContractStatusEnum!
   label: String!
 }
 
@@ -484,6 +496,18 @@ input ContractBatchUpdateInput {
   totalEstimatedHours: Float
 }
 
+type ContractChangeType implements UserResourceTypeMixin {
+  createdAt: DateTime!
+  modifiedAt: DateTime!
+  createdBy: UserType!
+  modifiedBy: UserType!
+  id: ID!
+  contractId: ID!
+  date: Date!
+  hours: Float!
+  reason: String!
+}
+
 input ContractFilter {
   id: IDBaseFilterLookup
   projectId: IDBaseFilterLookup
@@ -494,10 +518,25 @@ input ContractFilter {
   DISTINCT: Boolean
 }
 
+enum ContractKindEnum {
+  TIME_AND_MATERIALS
+  FIXED_PRICE
+  RETAINER
+  INTERNAL
+}
+
 input ContractOrder {
   id: Ordering
   name: Ordering
   createdAt: Ordering
+}
+
+enum ContractStatusEnum {
+  PROPOSED
+  ACTIVE
+  ON_HOLD
+  DONE
+  LOST
 }
 
 type ContractType implements UserResourceTypeMixin {
@@ -510,12 +549,27 @@ type ContractType implements UserResourceTypeMixin {
   totalEstimatedHours: Float
   isArchived: Boolean!
   clientId: ID!
+  startDate: Date
+  endDate: Date
+  contractedHours: Float
   name: String!
   description: String
+  kind: ContractKindEnum
+  kindDisplay: String
+  status: ContractStatusEnum
+  statusDisplay: String
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
   project: ProjectType!
 
   """Sum of all task's estimated hours under this contract"""
   totalTasksEstimatedHours: Float!
+
+  """Changes to the contract's hours, oldest first"""
+  changes: [ContractChangeType!]!
 }
 
 type ContractTypeCountList {
@@ -1410,6 +1464,7 @@ type TaskType implements UserResourceTypeMixin {
   isArchived: Boolean!
   contractId: ID!
   clientId: ID!
+  repositoryId: ID
   name: String!
   contract: ContractType!
 }

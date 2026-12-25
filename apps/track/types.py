@@ -18,7 +18,9 @@ from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import GenericScalar, TimeDuration, string_field
 
 from .enums import ChangeBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
-from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
+
+CONTEXT = field_scope(ApiTokenScope.CONTEXT_READ)
 
 
 @type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
@@ -37,6 +39,21 @@ class DailySummaryType:
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
+@strawberry_django.type(ContractChange)
+class ContractChangeType(UserResourceTypeMixin):
+    id: strawberry.ID
+    contract_id: strawberry.ID
+    date: strawberry.auto
+    hours: strawberry.auto
+
+    reason = string_field(ContractChange.reason)
+
+    @staticmethod
+    def get_queryset(_, queryset: models.QuerySet | None, info: Info):
+        return get_queryset_for_model(ContractChange, queryset)
+
+
+@type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Contract)
 class ContractType(UserResourceTypeMixin):
     id: strawberry.ID
@@ -44,9 +61,22 @@ class ContractType(UserResourceTypeMixin):
     total_estimated_hours: strawberry.auto
     is_archived: strawberry.auto
     client_id: strawberry.ID
+    start_date: strawberry.auto
+    end_date: strawberry.auto
+    contracted_hours: strawberry.auto
 
     name = string_field(Contract.name)
     description = string_field(Contract.description)
+    kind = enum_field(Contract.kind)
+    kind_display = enum_display_field(Contract.kind)
+    status = enum_field(Contract.status)
+    status_display = enum_display_field(Contract.status)
+
+    scope = string_field(Contract.scope, metadata=CONTEXT)
+    out_of_scope = string_field(Contract.out_of_scope, metadata=CONTEXT)
+    definition_of_done = string_field(Contract.definition_of_done, metadata=CONTEXT)
+    client_expectations = string_field(Contract.client_expectations, metadata=CONTEXT)
+    notes = string_field(Contract.notes, metadata=CONTEXT)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -60,6 +90,10 @@ class ContractType(UserResourceTypeMixin):
     async def total_tasks_estimated_hours(self, root: Contract, info: Info) -> float:
         return await info.context.dl.track.load_total_tasks_estimated_hours_by_contract.load(root.pk)
 
+    @strawberry_django.field(description="Changes to the contract's hours, oldest first")
+    async def changes(self, root: Contract, info: Info) -> list[ContractChangeType]:
+        return await info.context.dl.track.load_contract_changes.load(root.pk)
+
 
 @type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Task)
@@ -69,6 +103,7 @@ class TaskType(UserResourceTypeMixin):
     is_archived: strawberry.auto
     contract_id: strawberry.ID
     client_id: strawberry.ID
+    repository_id: strawberry.ID | None
 
     name = string_field(Task.name)
 

@@ -20,7 +20,7 @@ from apps.common.admin import (
 from utils.ulid import validate_ulid
 
 from .change_batches import managed_kinds
-from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 
 if typing.TYPE_CHECKING:
     from apps.user.models import User
@@ -29,9 +29,15 @@ if typing.TYPE_CHECKING:
 class ContractTaskInline(UserResourceTabularInline):
     model = Task
     ordering = ("pk",)
+    autocomplete_fields = ("repository",)
     can_delete = False
     # New tasks get a generated client id
     readonly_fields = ("client_id",)
+
+
+class ContractChangeInline(UserResourceTabularInline):
+    model = ContractChange
+    extra = 0
 
 
 @admin.register(Contract)
@@ -44,10 +50,12 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Project", "project"),
         AutocompleteFilterFactory("Created By", "created_by"),
         "is_archived",
+        "kind",
+        "status",
     )
     autocomplete_fields = ("project",)
-    list_display = ("name", "created_by", "get_project", "is_archived")
-    inlines = [ContractTaskInline]
+    list_display = ("name", "created_by", "get_project", "kind", "status", "start_date", "end_date", "is_archived")
+    inlines = [ContractChangeInline, ContractTaskInline]
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:
@@ -67,7 +75,7 @@ class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Created By", "created_by"),
         "is_archived",
     )
-    autocomplete_fields = ("contract",)
+    autocomplete_fields = ("contract", "repository")
     list_display = ("name", "created_by", "get_project", "get_contract", "is_archived")
 
     @typing.override

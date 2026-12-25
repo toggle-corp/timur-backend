@@ -381,7 +381,7 @@ class TestEveryAdminPageForGroupMembers(TestCase):
         self.client.force_login(group_member(PROJECT_MANAGER))
         url = reverse(url_name(Contract, "change"), args=[self.objects[Contract].pk])
         data = change_form_data(self.client.get(url))
-        assert [data[key] for key in data if key.endswith("-INITIAL_FORMS")] == [2]
+        assert data["tasks-INITIAL_FORMS"] == 2
 
         response = self.client.post(url, data)
 
