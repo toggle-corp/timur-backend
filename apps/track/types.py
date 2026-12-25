@@ -127,6 +127,10 @@ class TimeEntryType(ClientIdMixin):
     start_time: strawberry.auto
     created_at: strawberry.auto
     duration: TimeDuration | None
+    duration_adjustment: TimeDuration | None = strawberry_django.field(
+        description="Minutes added to or removed from the duration when reporting",
+    )
+    is_billable: strawberry.auto
 
     status = enum_field(TimeEntry.status)
     status_display = enum_display_field(TimeEntry.status)

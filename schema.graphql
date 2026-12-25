@@ -1757,6 +1757,10 @@ type TimeEntryType implements ClientIdMixin {
   startTime: Time
   createdAt: DateTime!
   duration: TimeDuration
+
+  """Minutes added to or removed from the duration when reporting"""
+  durationAdjustment: TimeDuration
+  isBillable: Boolean!
   status: TimeEntryStatusEnum!
   statusDisplay: String!
   type: TimeEntryTypeEnum
