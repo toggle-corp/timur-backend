@@ -18,7 +18,7 @@ from apps.common.factories import EventFactory
 from apps.journal.factories import JournalFactory
 from apps.journal.models import Journal, JournalAvailabilityHistory
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Deadline
+from apps.project.models import Deadline, ProjectRepository
 from apps.slack_availability.factories import SlackAvailabilityRunFactory, SlackAvailabilityThreadFactory
 from apps.standup.factories import DailyUserStandupFactory, QuoteFactory, StandupGatherAroundMediaFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -36,6 +36,7 @@ PROJECT_MANAGER_PAGES = [
             "project_contractor",
             "project_deadline",
             "project_project",
+            "project_projectrepository",
             "track_contract",
             "track_task",
             "common_event",
@@ -154,6 +155,7 @@ PROJECT_MANAGER_EDITABLE = [
     "project.contractor",
     "project.deadline",
     "project.project",
+    "project.projectrepository",
     "track.contract",
     "track.task",
     "track.timeentry",
@@ -274,6 +276,7 @@ class TestEveryAdminPageForGroupMembers(TestCase):
                     **resource,
                 ),
                 EventFactory.create(start_date=datetime.date(2024, 1, 1), end_date=datetime.date(2024, 1, 2), **resource),
+                ProjectRepository.objects.create(project=project, url="https://github.com/org/api", **resource),
                 quote,
                 media,
                 DailyUserStandupFactory.create(

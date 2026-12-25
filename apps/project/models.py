@@ -5,6 +5,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
+from apps.user.models import User
 
 MANAGE_DEADLINES_PERM = "project.manage_deadlines"
 
@@ -54,9 +55,39 @@ class Project(UserResource):
         default=0,
         help_text=_("Used to order projects in daily stand-up slides"),
     )
+    tech_lead = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tech_lead_projects",
+    )
+    project_manager = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="managed_projects",
+    )
+
+    # Context for people and agents working on the project
+    stack = models.TextField(blank=True, help_text=_("Languages, frameworks, services and infrastructure."))
+    docs_url = models.URLField(blank=True, max_length=500, help_text=_("Where the project's documentation lives."))
+    conventions = models.TextField(
+        blank=True,
+        help_text=_("How the team works on this project: branches, reviews, releases, environments."),
+    )
+    client_roles = models.TextField(
+        blank=True,
+        help_text=_("Roles on the client side and what each decides. Roles only, no personal details."),
+    )
+    risks = models.TextField(blank=True, help_text=_("Known risks and fragile areas."))
+    notes = models.TextField(blank=True)
 
     project_client_id: int
     contractor_id: int
+    tech_lead_id: int | None
+    project_manager_id: int | None
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
@@ -64,6 +95,32 @@ class Project(UserResource):
     @typing.override
     def __str__(self):
         return self.name
+
+
+class ProjectRepository(UserResource):
+    class Purpose(models.IntegerChoices):
+        FRONTEND = 1, _("Frontend")
+        BACKEND = 2, _("Backend")
+        MOBILE = 3, _("Mobile")
+        INFRA = 4, _("Infrastructure")
+        DOCS = 5, _("Documentation")
+        OTHER = 6, _("Other")
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="repositories")
+    url = models.URLField(max_length=500)
+    purpose = models.PositiveSmallIntegerField(choices=Purpose.choices, default=Purpose.OTHER)
+    is_active = models.BooleanField(default=True)
+
+    project_id: int
+
+    class Meta:  # type: ignore [reportIncompatibleVariableOverride]
+        constraints = [
+            models.UniqueConstraint(fields=("project", "url"), name="project_repository_unique_url"),
+        ]
+
+    @typing.override
+    def __str__(self):
+        return self.url
 
 
 class Deadline(UserResource):

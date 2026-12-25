@@ -29,6 +29,8 @@ enum ApiTokenScopeEnum {
   TIME_ENTRY_WRITE
   CHANGE_AUDIT_READ
   LEAVE_READ
+  CONTEXT_READ
+  PEOPLE_CONTEXT_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -69,6 +71,7 @@ type AppEnumCollection {
   ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
+  ProjectRepositoryPurpose: [AppEnumCollectionProjectRepositoryPurpose!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
   ApiTokenStatus: [AppEnumCollectionApiTokenStatus!]!
   ApiTokenAllowedNetworks: [AppEnumCollectionApiTokenAllowedNetworks!]!
@@ -137,6 +140,11 @@ type AppEnumCollectionJournalLeaveType {
 
 type AppEnumCollectionJournalWfhType {
   key: JournalWorkFromHomeTypeEnum!
+  label: String!
+}
+
+type AppEnumCollectionProjectRepositoryPurpose {
+  key: ProjectRepositoryPurposeEnum!
   label: String!
 }
 
@@ -1147,6 +1155,28 @@ input ProjectOrder {
   name: Ordering
 }
 
+enum ProjectRepositoryPurposeEnum {
+  FRONTEND
+  BACKEND
+  MOBILE
+  INFRA
+  DOCS
+  OTHER
+}
+
+type ProjectRepositoryType implements UserResourceTypeMixin {
+  createdAt: DateTime!
+  modifiedAt: DateTime!
+  createdBy: UserType!
+  modifiedBy: UserType!
+  id: ID!
+  projectId: ID!
+  isActive: Boolean!
+  url: String!
+  purpose: ProjectRepositoryPurposeEnum!
+  purposeDisplay: String!
+}
+
 type ProjectType implements UserResourceTypeMixin {
   createdAt: DateTime!
   modifiedAt: DateTime!
@@ -1158,12 +1188,23 @@ type ProjectType implements UserResourceTypeMixin {
   slideOrder: Int!
   projectClientId: ID!
   contractorId: ID!
+  techLeadId: ID
+  projectManagerId: ID
   name: String!
   shortName: String!
   description: String
+  stack: String
+  docsUrl: String
+  conventions: String
+  clientRoles: String
+  risks: String
+  notes: String
   projectClient: ClientType!
   contractor: ContractorType!
   deadlines: [DeadlineType!]!
+
+  """Repositories of the project, active ones first"""
+  repositories: [ProjectRepositoryType!]!
 }
 
 type ProjectTypeCountList {

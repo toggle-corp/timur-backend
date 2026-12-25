@@ -66,6 +66,8 @@ class ApiTokenScope(models.TextChoices):
     TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
     CHANGE_AUDIT_READ = "change_audit:read", _("Change audit: read")
     LEAVE_READ = "leave:read", _("All users' leave and work from home: read")
+    CONTEXT_READ = "context:read", _("Project context: read")
+    PEOPLE_CONTEXT_READ = "people_context:read", _("People context: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -151,6 +153,13 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
         " permission to view or to manage all time entries.",
     ),
+    ApiTokenScope.CONTEXT_READ: _(
+        "Read the context of projects and contracts: stack, conventions, client roles, risks, scope and notes.",
+    ),
+    ApiTokenScope.PEOPLE_CONTEXT_READ: _(
+        "Read the context of people: focus areas, skills, growth and responsibilities. Your own always; other"
+        " people's only with the permission to view them.",
+    ),
 }
 
 
@@ -199,6 +208,8 @@ API_TOKEN_RESOURCES = {
             " time entries.",
         ),
     ),
+    "context": (_("Project context"), _("Context of projects and contracts for people and agents.")),
+    "people_context": (_("People context"), _("Context of people for managers and agents.")),
 }
 
 

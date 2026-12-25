@@ -109,6 +109,7 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
+| `context:read` | Context text of projects: `ProjectType.stack`, `docsUrl`, `conventions`, `clientRoles`, `risks`, `notes`. Repositories, tech lead and project manager need only `project:read` |
 
 Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
 

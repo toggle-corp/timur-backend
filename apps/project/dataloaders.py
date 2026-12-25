@@ -10,10 +10,10 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import Client, Contractor, Deadline, Project
+from .models import Client, Contractor, Deadline, Project, ProjectRepository
 
 if typing.TYPE_CHECKING:
-    from .types import ClientType, ContractorType, DeadlineType, ProjectType
+    from .types import ClientType, ContractorType, DeadlineType, ProjectRepositoryType, ProjectType
 
 
 def load_client(keys: list[int]) -> list["ClientType"]:
@@ -35,6 +35,14 @@ def load_deadlines(keys: list[int]) -> list[list["DeadlineType"]]:
         # Hide not started deadlines
         start_date__lte=timezone.now().date(),
     )
+    _map = defaultdict(list)
+    for obj in qs:
+        _map[obj.project_id].append(obj)
+    return [_map.get(key, []) for key in keys]
+
+
+def load_repositories(keys: list[int]) -> list[list["ProjectRepositoryType"]]:
+    qs = ProjectRepository.objects.filter(project__in=keys).order_by("-is_active", "id")
     _map = defaultdict(list)
     for obj in qs:
         _map[obj.project_id].append(obj)
@@ -75,6 +83,10 @@ class ProjectDataLoader:
     @cached_property
     def load_deadlines(self):
         return DataLoader(load_fn=sync_to_async(load_deadlines))
+
+    @cached_property
+    def load_repositories(self):
+        return DataLoader(load_fn=sync_to_async(load_repositories))
 
     @cached_property
     def load_deadline_display_name(self):

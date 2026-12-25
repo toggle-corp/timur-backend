@@ -6,6 +6,7 @@ from apps.api_token.enums import enum_map as api_token_enum_map
 from apps.api_token.scopes import ScopeTag, type_scope
 from apps.common.enums import enum_map as common_enum_map
 from apps.journal.enums import enum_map as journal_enum_map
+from apps.project.enums import enum_map as project_enum_map
 from apps.track.enums import enum_map as track_enum_map
 from apps.user.enums import enum_map as user_enum_map
 
@@ -14,6 +15,7 @@ ENUM_TO_STRAWBERRY_ENUM_MAP: dict[str, type] = {
     **user_enum_map,
     **track_enum_map,
     **journal_enum_map,
+    **project_enum_map,
     **api_token_enum_map,
 }
 

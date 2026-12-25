@@ -31,7 +31,7 @@ ALL_ACTIONS = ("add", "change", "delete", "view")
 # Group name -> `app_label.codename` of every permission of the group
 GROUPS: dict[str, list[str]] = {
     PROJECT_MANAGER: [
-        *_model_perms("project", ("client", "contractor", "deadline", "project"), ALL_ACTIONS),
+        *_model_perms("project", ("client", "contractor", "deadline", "project", "projectrepository"), ALL_ACTIONS),
         *_model_perms("track", ("contract", "task"), ALL_ACTIONS),
         *_model_perms("common", ("event",), ALL_ACTIONS),
         *_model_perms("track", ("timeentry",), ("add", "change", "view")),
