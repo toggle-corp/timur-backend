@@ -108,6 +108,17 @@ class TestProjectAndContractContext(ScopeTestCase):
         assert contract["changes"] == [{"date": "2026-03-01", "hours": 40, "reason": "Payment provider added"}]
         assert (contract["scope"], contract["definitionOfDone"]) == ("The booking flow", None)
 
+    def test_internal_clients_are_flagged(self):
+        query = "query ($pk: ID!) { private { client(pk: $pk) { isInternal } } }"
+        client = self.project.project_client
+        variables = {"pk": self.gID(client.pk)}
+        content = self.token_query(query, [S.PROJECT_READ], variables)
+        assert content["data"]["private"]["client"] == {"isInternal": False}
+        client.is_internal = True
+        client.save(update_fields=["is_internal"])
+        content = self.token_query(query, [S.PROJECT_READ], variables)
+        assert content["data"]["private"]["client"] == {"isInternal": True}
+
     def test_tokens_need_the_context_scope_for_context_text_only(self):
         variables = {"pk": self.gID(self.project.pk)}
         content = self.token_query(PROJECT_WITHOUT_CONTEXT, [S.PROJECT_READ], variables)

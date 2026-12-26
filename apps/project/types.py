@@ -20,6 +20,7 @@ CONTEXT = field_scope(ApiTokenScope.CONTEXT_READ)
 @strawberry_django.type(Client)
 class ClientType(UserResourceTypeMixin):
     id: strawberry.ID
+    is_internal: strawberry.auto
 
     name = string_field(Client.name)
 

@@ -12,6 +12,10 @@ MANAGE_DEADLINES_PERM = "project.manage_deadlines"
 
 class Client(UserResource):
     name = models.CharField(max_length=225)
+    is_internal = models.BooleanField(
+        default=False,
+        help_text=_("The organisation itself; its projects are not billed to a client"),
+    )
 
     @typing.override
     def __str__(self):

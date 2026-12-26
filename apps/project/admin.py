@@ -17,7 +17,8 @@ from .models import Client, Contractor, Deadline, Project, ProjectRepository
 @admin.register(Client)
 class ClientAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
-    list_display = ("name",)
+    list_display = ("name", "is_internal")
+    list_filter = ("is_internal",)
 
 
 @admin.register(Contractor)

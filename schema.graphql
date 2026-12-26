@@ -448,6 +448,7 @@ type ClientType implements UserResourceTypeMixin {
   createdBy: UserType!
   modifiedBy: UserType!
   id: ID!
+  isInternal: Boolean!
   name: String!
 }
 
