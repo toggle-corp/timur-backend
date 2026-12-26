@@ -1599,7 +1599,6 @@ enum TimeEntryDateFilterEnum {
 
 input TimeEntryFilter {
   id: IDBaseFilterLookup
-  task: DjangoModelFilterInput
   date: DateDateFilterLookup
   duration: IntComparisonFilterLookup
   description: StrFilterLookup
@@ -1612,6 +1611,9 @@ input TimeEntryFilter {
   users: [ID!]
   types: [TimeEntryTypeEnum!]
   statuses: [TimeEntryStatusEnum!]
+
+  """Task of the entries. Tokens need project:read."""
+  task: DjangoModelFilterInput
 
   """Project of the entries' tasks. Tokens need project:read."""
   project: ID

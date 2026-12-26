@@ -6,6 +6,7 @@ from django.utils import timezone
 from apps.api_token.scopes import ApiTokenScope, check_token_scopes
 from apps.user.enums import UserDepartmentTypeEnum
 from main.graphql.context import Info
+from utils.strawberry.filters import PkFilterInput
 
 from .enums import (
     ChangeBatchItemActionEnum,
@@ -44,7 +45,6 @@ class TaskFilter:
 @strawberry_django.filters.filter(TimeEntry, lookups=True)
 class TimeEntryFilter:
     id: strawberry.auto
-    task: strawberry.auto
     date: strawberry.auto
     duration: strawberry.auto
     description: strawberry.auto
@@ -95,6 +95,17 @@ class TimeEntryFilter:
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}status__in": value})
+
+    @strawberry_django.filter_field(description="Task of the entries. Tokens need project:read.")
+    def task(
+        self,
+        info: Info,
+        queryset: models.QuerySet,
+        value: PkFilterInput,
+        prefix: str,
+    ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
+        return queryset, models.Q(**{f"{prefix}task": value.pk})
 
     @strawberry_django.filter_field(description="Project of the entries' tasks. Tokens need project:read.")
     def project(

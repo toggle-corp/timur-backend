@@ -354,6 +354,9 @@ class TestTimeEntryAggregatesQuery(TestCase):
         assert totals("USER", filters={"departments": ["DESIGN"]}) == {ids(self.des.pk): 120}
         assert totals("CLIENT", filters={"clients": [ids(self.clients[1].pk)]}) == {ids(self.clients[1].pk): 30}
         assert totals("PROJECT", filters={"projects": [ids(self.projects[0].pk)]}) == {ids(self.projects[0].pk): 270}
+        assert totals("PROJECT", filters={"project": ids(self.projects[1].pk)}) == {ids(self.projects[1].pk): 30}
+        assert totals("CONTRACT", filters={"contract": ids(self.contracts[1].pk)}) == {ids(self.contracts[1].pk): 30}
+        assert totals("TASK", filters={"task": {"pk": ids(self.tasks[1].pk)}}) == {ids(self.tasks[1].pk): 30}
         assert totals("DATE", filters={"weekdays": [6, 7]}) == {"2024-01-06": 0}
         assert totals("USER", filters={"isBillable": False}) == {ids(self.des.pk): 120}
         assert totals("DATE", filters={"duration": {"isNull": True}}) == {"2024-01-06": 0}
@@ -372,6 +375,18 @@ class TestTimeEntryAggregatesQuery(TestCase):
         )
         items = content["data"]["private"]["timeEntries"]["items"]
         assert {item["id"] for item in items} == {self.gID(self.entries[index].pk) for index in (0, 1, 4)}
+
+        for filters in (
+            {"task": {"pk": self.gID(self.tasks[1].pk)}},
+            {"contract": self.gID(self.contracts[1].pk)},
+            {"project": self.gID(self.projects[1].pk)},
+        ):
+            content = self.query_check(
+                "query ($filters: TimeEntryFilter) { private { timeEntries(filters: $filters) { items { id } } } }",
+                variables={"filters": filters},
+            )
+            items = content["data"]["private"]["timeEntries"]["items"]
+            assert {item["id"] for item in items} == {self.gID(self.entries[index].pk) for index in (1, 5)}, filters
 
     def test_having(self):
         ids = self.gID

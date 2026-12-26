@@ -465,6 +465,7 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
             ({"contract": self.gID(contract.pk)}, S.PROJECT_READ),
             ({"contracts": [self.gID(contract.pk)]}, S.PROJECT_READ),
             ({"tasks": [self.gID(self.task.pk)]}, S.PROJECT_READ),
+            ({"task": {"pk": self.gID(self.task.pk)}}, S.PROJECT_READ),
         ]
 
     def test_filters_on_other_resources_need_their_scope(self):
