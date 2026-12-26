@@ -1,12 +1,12 @@
 # Time entry analytics
 
-Users with the `track.manage_all_time_entries` permission (project managers) can read grouped sums of every user's time entries (`timeEntryAggregates`) and every user's leave and work-from-home days (`userAvailabilities`) through the GraphQL API (`/graphql/`). Reports such as hours per person per month, utilization or a person x project matrix need these instead of every raw entry.
+Users with the `track.view_all_time_entries` (HR) or `track.manage_all_time_entries` (project managers) permission can read grouped sums of every user's time entries (`timeEntryAggregates`) and every user's leave and work-from-home days (`userAvailabilities`) through the GraphQL API (`/graphql/`). Reports such as hours per person per month, utilization or a person x project matrix need these instead of every raw entry.
 
 Code: `apps/track/aggregates.py` (`timeEntryAggregates`), `user_availabilities` in `apps/journal/queries.py`.
 
 ## Access
 
-- Members of the Project Manager group have `track.manage_all_time_entries` (see [admin-access.md](admin-access.md)). Superusers have it.
+- Members of the HR group have `track.view_all_time_entries`, and members of the Project Manager group have `track.manage_all_time_entries` (see [admin-access.md](admin-access.md)). Superusers pass both checks. Either permission is enough for `timeEntryAggregates` and `userAvailabilities`. Single time entries (`timeEntries`) need `track.manage_all_time_entries`.
 - Session requests work when the user has the permission.
 - Token requests also need these scopes (see [api-tokens.md](api-tokens.md)):
 
@@ -23,7 +23,7 @@ Code: `apps/track/aggregates.py` (`timeEntryAggregates`), `user_availabilities` 
   | `project:read` | `groupBy: PROJECT`, `CONTRACT` or `CLIENT`, filter `clients`, row fields `projectId`, `contractId`, `clientId`, `project`, `contract`, `task` and `client` |
 
   `userId`, `taskId` and grouping by `USER` or `TASK` need no extra scope, as on `timeEntries`.
-- Without the permission both fields return the GraphQL error "Only users who can manage all time entries can access this". A missing scope returns `missing scope: <scope>`.
+- Without either permission both fields return the GraphQL error "Only users who can view or manage all time entries can access this". A missing scope returns `missing scope: <scope>`.
 - A token for a reporting script: `time_entry:read`, `leave:read`, `project:read`, `user:read`, and `event:read` for holidays.
 
 ## Time entry aggregates

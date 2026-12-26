@@ -1,6 +1,6 @@
 # Admin access
 
-Two groups give staff users the Django admin pages and API permissions they need without superuser: Project Manager and Quote Manager. The groups and their permissions are defined in code, in `apps/user/groups.py`.
+Three groups give users the Django admin pages and API permissions they need without superuser: Project Manager, Quote Manager and HR. The groups and their permissions are defined in code, in `apps/user/groups.py`.
 
 ## Groups
 
@@ -26,6 +26,16 @@ Two groups give staff users the Django admin pages and API permissions they need
 | `track.changebatch`, `changebatchitem` | view (quote batches only) |
 
 A Quote Manager can delete and restore quotes through quote batches, which the admin doesn't allow them.
+
+### HR
+
+| Area | Permissions |
+|---|---|
+| Leave and time entry sums of every user through the API | `track.view_all_time_entries` |
+
+`track.view_all_time_entries` allows `userAvailabilities` and `timeEntryAggregates` and nothing else. HR can't query single time entries (`timeEntries`), plan, apply or discard change batches, or read the change audit. The group has no admin pages, so its members don't need "Staff status".
+
+`timeEntryAggregates` accepts every time entry filter and grouping for HR too. Filters such as `id` and `description` narrow the sums to single entries, so HR can work out an entry's owner, date, task, status and minutes, and whether its description matches a text.
 
 ### Superuser only
 
@@ -57,9 +67,10 @@ A token scope only works when the token's user has the matching permission. Supe
 
 | Scope | GraphQL | Permission | Group |
 |---|---|---|---|
-| `time_entry:read` | `timeEntries`, `timeEntryAggregates` | `track.manage_all_time_entries` | Project Manager |
+| `time_entry:read` | `timeEntryAggregates` | `track.view_all_time_entries` or `track.manage_all_time_entries` | HR, Project Manager |
+| `time_entry:read` | `timeEntries` | `track.manage_all_time_entries` | Project Manager |
 | `time_entry:write` | `planTimeEntryBatch`, apply and discard | `track.manage_all_time_entries` | Project Manager |
-| `leave:read` | `userAvailabilities` | `track.manage_all_time_entries` | Project Manager |
+| `leave:read` | `userAvailabilities` | `track.view_all_time_entries` or `track.manage_all_time_entries` | HR, Project Manager |
 | `task:write` | `planTaskBatch`, apply and discard | `track.manage_tasks` | Project Manager |
 | `contract:write` | `planContractBatch`, apply and discard | `track.manage_contracts`, and `project.manage_deadlines` when deadlines move with the contract | Project Manager |
 | `deadline:write` | `planDeadlineBatch`, apply and discard | `project.manage_deadlines` | Project Manager |
@@ -67,14 +78,16 @@ A token scope only works when the token's user has the matching permission. Supe
 | `quote:write` | `planQuoteBatch`, apply and discard | `standup.manage_quotes` | Project Manager, Quote Manager |
 | `change_audit:read` | `changeBatches`, `changeBatchItems` | any of the six `manage_*` permissions. Returns every user's batches of the kinds the user manages | Project Manager (every kind), Quote Manager (quotes) |
 
-The other scopes (`my_time_entry:*`, `journal:*`, `project:read`, `user:read`, `event:read`, `quote:read`) cover the user's own data and lookups and need no permission. Without the permission a request fails with "Only users who can manage … can access this". See [api-tokens.md](api-tokens.md) and [bulk-changes.md](bulk-changes.md).
+The other scopes (`my_time_entry:*`, `journal:*`, `project:read`, `user:read`, `event:read`, `quote:read`) cover the user's own data and lookups and need no permission. Without the permission a request fails with "Only users who can manage … can access this", or "Only users who can view or manage all time entries can access this" on `timeEntryAggregates` and `userAvailabilities`.
+
+A token with `time_entry:read` whose user has only `track.view_all_time_entries` reads `timeEntryAggregates`, and `timeEntries` refuses it with "Only users who can manage all time entries can access this". See [api-tokens.md](api-tokens.md) and [bulk-changes.md](bulk-changes.md).
 
 Batch checks look only at the `manage_*` permission of the kind, not at add, change or delete, so each `manage_*` permission allows create, update, delete and restore through the API.
 
 ## Add someone to a group
 
 1. In Django admin, open Users and the user.
-2. Make sure "Staff status" is checked, so the user can log in to the admin.
+2. For Project Manager and Quote Manager, make sure "Staff status" is checked, so the user can log in to the admin. HR needs no staff status.
 3. Add the group under "Groups" and save.
 
 Only superusers can do this. Grant access through these groups, not through permissions on the user.

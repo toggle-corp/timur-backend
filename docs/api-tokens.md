@@ -105,16 +105,17 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
 | `quote:read` | Stand-up quotes (`quotes`, `QuoteType`) |
 | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
-| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType` |
+| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
 
-Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager and Quote Manager groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
+Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
 
 | Scope | Permission | Group | Error without it |
 |---|---|---|---|
-| `time_entry:read`, `time_entry:write`, `leave:read` | `track.manage_all_time_entries` | Project Manager | "Only users who can manage all time entries can access this" |
+| `time_entry:read` (`timeEntryAggregates`), `leave:read` | `track.view_all_time_entries` or `track.manage_all_time_entries` | HR, Project Manager | "Only users who can view or manage all time entries can access this" |
+| `time_entry:read` (`timeEntries`), `time_entry:write` | `track.manage_all_time_entries` | Project Manager | "Only users who can manage all time entries can access this" |
 | `task:write` | `track.manage_tasks` | Project Manager | "Only users who can manage tasks can access this" |
 | `contract:write` | `track.manage_contracts` | Project Manager | "Only users who can manage contracts can access this" |
 | `deadline:write` | `project.manage_deadlines` | Project Manager | "Only users who can manage deadlines can access this" |
