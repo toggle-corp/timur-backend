@@ -129,7 +129,7 @@ class TestGroupAdminPages(TestCase):
         self.client.force_login(user)
         response = self.client.get(reverse("admin:index"))
         assert response.status_code == 302
-        assert response.url.startswith(reverse("admin:login"))
+        assert response["Location"].startswith(reverse("admin:login"))
 
     def test_superuser_opens_every_page(self):
         superuser = UserFactory.create(is_staff=True, is_superuser=True)
