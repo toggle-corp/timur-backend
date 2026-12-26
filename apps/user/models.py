@@ -3,6 +3,7 @@ import typing
 
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -54,6 +55,15 @@ class User(AbstractUser):
     exclude_from_slides = models.BooleanField(default=False)
 
     slack_user_id = models.CharField(max_length=20, null=True, blank=True)
+    github_username = models.CharField(
+        _("GitHub username"),
+        max_length=39,
+        null=True,
+        blank=True,
+        unique=True,
+        validators=[RegexValidator(r"^[A-Za-z0-9]+(-[A-Za-z0-9]+)*\Z", _("Use the username only, without @ or a link."))],
+        help_text=_("Matches the person to their pull requests and issues."),
+    )
     assign_for_standup = models.BooleanField(default=True)
 
     # Context for managers and agents, visible to the person too
@@ -74,9 +84,16 @@ class User(AbstractUser):
     def __str__(self):
         return self.email or str(self.pk)
 
+    @staticmethod
+    def normalize_github_username(value: str | None) -> str | None:
+        """GitHub usernames are case-insensitive."""
+        return value.lower() if value else None
+
     @typing.override
     def clean(self):
         super().clean()
+        # Before the uniqueness check, which compares the stored lower case value
+        self.github_username = self.normalize_github_username(self.github_username)
         if self.joined_on and self.left_on and self.left_on < self.joined_on:
             raise ValidationError({"left_on": _("The leaving date can't be before the joining date.")})
 
@@ -84,6 +101,7 @@ class User(AbstractUser):
     def save(self, *args, **kwargs):
         # Make sure email/username are same and lowercase
         self.email = self.email.lower()
+        self.github_username = self.normalize_github_username(self.github_username)
         if self.pk is None:
             super().save(*args, **kwargs)
             # Remove force_insert since we have already inserted

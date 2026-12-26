@@ -1918,6 +1918,8 @@ type UserType implements UserBaseType {
   isActive: Boolean!
   joinedOn: Date
   leftOn: Date
+  slackUserId: String
+  githubUsername: String
 
   """Day and month of the birthday, as MM-DD"""
   birthday: String

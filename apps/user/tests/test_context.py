@@ -62,6 +62,31 @@ class TestPeopleContext(ScopeTestCase):
         leaver = self.person_as(self.user, self.leaver)
         assert (leaver["isActive"], leaver["joinedOn"], leaver["leftOn"]) == (False, "2024-02-01", "2026-10-31")
 
+    def test_slack_ids_of_people(self):
+        query = "query ($pk: ID!) { private { users(filters: { id: { exact: $pk } }) { items { slackUserId } } } }"
+        for person, expected in (
+            (UserFactory.create(slack_user_id="U0123ABCD"), "U0123ABCD"),
+            (UserFactory.create(slack_user_id=""), None),
+        ):
+            content = self.token_query(query, [S.USER_READ], {"pk": person.pk})
+            assert content["data"]["private"]["users"]["items"] == [{"slackUserId": expected}]
+
+    def test_github_usernames(self):
+        person = UserFactory.create(github_username="Asha-Rai")
+        query = "query ($pk: ID!) { private { users(filters: { id: { exact: $pk } }) { items { githubUsername } } } }"
+        content = self.token_query(query, [S.USER_READ], {"pk": person.pk})
+        assert content["data"]["private"]["users"]["items"] == [{"githubUsername": "asha-rai"}]
+        for value in ("@asha", "https://github.com/asha", "asha-"):
+            person.github_username = value
+            with pytest.raises(ValidationError, match="username only"):
+                person.clean_fields()
+        other = UserFactory.create()
+        other.github_username = "ASHA-RAI"
+        with pytest.raises(ValidationError, match="already exists"):
+            other.full_clean(exclude=["password"])
+        # Empty values don't count as duplicates
+        assert [UserFactory.create(github_username="").github_username for _ in range(2)] == [None, None]
+
     def test_birthdays_show_no_year(self):
         assert self.person_as(self.user, self.leaver)["birthday"] == "03-09"
 

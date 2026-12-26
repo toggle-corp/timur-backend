@@ -135,6 +135,7 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
                     "department",
                     "display_picture",
                     "slack_user_id",
+                    "github_username",
                 ),
             },
         ),

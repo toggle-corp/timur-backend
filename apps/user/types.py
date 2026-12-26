@@ -79,6 +79,9 @@ class UserType(UserBaseType):
     joined_on: strawberry.auto
     left_on: strawberry.auto
 
+    slack_user_id = string_field(User.slack_user_id)
+    github_username = string_field(User.github_username)  # type: ignore[reportArgumentType]
+
     @strawberry.field(description="Day and month of the birthday, as MM-DD")
     def birthday(self, user: strawberry.Parent[User]) -> str | None:
         return user.birthday and f"{user.birthday:%m-%d}"
