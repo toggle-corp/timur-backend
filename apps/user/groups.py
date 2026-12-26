@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 PROJECT_MANAGER = "Project Manager"
 QUOTE_MANAGER = "Quote Manager"
+HR = "HR"
 
 # Name of an existing group that becomes the group in the value, when that group doesn't exist yet
 RENAMED_GROUPS = {
@@ -51,6 +52,10 @@ GROUPS: dict[str, list[str]] = {
         *_model_perms("standup", ("quote", "standupgatheraroundmedia"), ("add", "change", "view")),
         "standup.manage_quotes",
         *_model_perms("track", ("changebatch", "changebatchitem"), ("view",)),
+    ],
+    # Leave and time entry sums of every user through the API. No admin pages
+    HR: [
+        "track.view_all_time_entries",
     ],
 }
 

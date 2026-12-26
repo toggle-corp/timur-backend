@@ -24,7 +24,7 @@ from apps.standup.factories import DailyUserStandupFactory, QuoteFactory, Standu
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Contract
 from apps.user.factories import UserFactory, group_member
-from apps.user.groups import GROUPS, PROJECT_MANAGER, QUOTE_MANAGER
+from apps.user.groups import GROUPS, HR, PROJECT_MANAGER, QUOTE_MANAGER
 from main.tests import TestCase
 
 # Admin pages the group needs, by URL name
@@ -116,6 +116,20 @@ class TestGroupAdminPages(TestCase):
         pages = [*PROJECT_MANAGER_PAGES, *QUOTE_MANAGER_PAGES]
         assert self.statuses(user, pages) == dict.fromkeys(pages, 200)
         assert self.statuses(user, SUPERUSER_PAGES) == dict.fromkeys(SUPERUSER_PAGES, 403)
+
+    def test_hr_member_without_staff_status_cannot_log_in(self):
+        user = UserFactory.create(password="hr-password")
+        user.groups.add(Group.objects.get(name=HR))
+        response = self.client.post(
+            reverse("admin:login"),
+            {"username": user.email, "password": "hr-password", "next": reverse("admin:index")},
+        )
+        assert response.status_code == 200
+        assert response.context["form"].errors
+        self.client.force_login(user)
+        response = self.client.get(reverse("admin:index"))
+        assert response.status_code == 302
+        assert response.url.startswith(reverse("admin:login"))
 
     def test_superuser_opens_every_page(self):
         superuser = UserFactory.create(is_staff=True, is_superuser=True)
@@ -335,6 +349,14 @@ class TestEveryAdminPageForGroupMembers(TestCase):
     def test_quote_manager_pages(self):
         actual, expected = self.page_statuses((QUOTE_MANAGER,))
         assert actual == expected
+
+    def test_hr_pages(self):
+        actual, expected = self.page_statuses((HR,))
+        # The history page redirects before its permission check when the object is outside the user's rows, and HR
+        # manages no kind of change batch
+        expected["track.changebatch history"] = 302
+        assert actual == expected
+        assert 200 not in actual.values()
 
     def test_member_of_both_groups_pages(self):
         actual, expected = self.page_statuses((PROJECT_MANAGER, QUOTE_MANAGER))

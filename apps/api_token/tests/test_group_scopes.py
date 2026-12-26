@@ -5,6 +5,8 @@ Token scopes that need a permission work for the users and group members that ho
 import datetime
 import typing
 
+from django.contrib.auth.models import Group
+
 from apps.api_token.scopes import API_TOKEN_SCOPE_PERMISSIONS, ApiTokenScope
 from apps.journal.factories import JournalFactory
 from apps.journal.models import Journal
@@ -22,7 +24,7 @@ from apps.track.tests.test_change_batches import (
     user_with_perms,
 )
 from apps.user.factories import UserFactory, group_member
-from apps.user.groups import PROJECT_MANAGER, QUOTE_MANAGER
+from apps.user.groups import HR, PROJECT_MANAGER, QUOTE_MANAGER
 
 S = ApiTokenScope
 Kind = ChangeBatch.Kind
@@ -64,6 +66,9 @@ class GroupScopeTestCase(CalendarAndQuoteTestCase):
         cls.quote_manager_member = group_member(QUOTE_MANAGER)
         cls.outsider = UserFactory.create(is_staff=True)
         cls.time_entry_viewer = user_with_perms("view_all_time_entries")
+        # HR members need no admin access, so no staff status
+        cls.hr_member = UserFactory.create()
+        cls.hr_member.groups.add(Group.objects.get(name=HR))
 
     @typing.override
     def setUp(self):
@@ -280,7 +285,7 @@ class TestTimeEntryViewer(GroupScopeTestCase):
     """
 
     def viewers(self) -> list:
-        return [self.time_entry_viewer]
+        return [self.time_entry_viewer, self.hr_member]
 
     def test_reads_sums_and_leave(self):
         for user in self.viewers():

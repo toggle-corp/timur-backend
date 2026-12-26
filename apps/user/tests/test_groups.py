@@ -11,7 +11,7 @@ from django.test.utils import CaptureQueriesContext
 
 from apps.user import groups as groups_module
 from apps.user.factories import UserFactory
-from apps.user.groups import GROUPS, PROJECT_MANAGER, QUOTE_MANAGER, sync_groups, sync_groups_after_migrate
+from apps.user.groups import GROUPS, HR, PROJECT_MANAGER, QUOTE_MANAGER, sync_groups, sync_groups_after_migrate
 from apps.user.models import User
 from main.tests import TestCase
 
@@ -44,6 +44,12 @@ class TestSyncGroups(TestCase):
     def test_post_migrate_created_the_groups(self):
         for name, perms in GROUPS.items():
             assert group_perms(name) == set(perms), name
+
+    def test_hr_reads_leave_and_time_totals_only(self):
+        assert group_perms(HR) == {"track.view_all_time_entries"}
+        Group.objects.filter(name=HR).delete()
+        assert "Create group 'HR'" in run_command()
+        assert group_perms(HR) == {"track.view_all_time_entries"}
 
     def test_rerun_changes_nothing(self):
         assert sync_groups() == []
