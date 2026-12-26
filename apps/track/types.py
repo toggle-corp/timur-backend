@@ -67,6 +67,7 @@ class ContractType(UserResourceTypeMixin):
 
     name = string_field(Contract.name)
     description = string_field(Contract.description)
+    slug = string_field(Contract.slug)
     kind = enum_field(Contract.kind)
     kind_display = enum_display_field(Contract.kind)
     status = enum_field(Contract.status)
@@ -89,6 +90,12 @@ class ContractType(UserResourceTypeMixin):
     @strawberry_django.field(description="Sum of all task's estimated hours under this contract")
     async def total_tasks_estimated_hours(self, root: Contract, info: Info) -> float:
         return await info.context.dl.track.load_total_tasks_estimated_hours_by_contract.load(root.pk)
+
+    @strawberry_django.field(
+        description="<client>/<project>/<contract> in the scoping repository; null until all three have a slug",
+    )
+    async def scoping_folder(self, root: Contract, info: Info) -> str | None:
+        return await info.context.dl.track.load_scoping_folder.load(root.pk)
 
     @strawberry_django.field(description="Changes to the contract's hours, oldest first")
     async def changes(self, root: Contract, info: Info) -> list[ContractChangeType]:

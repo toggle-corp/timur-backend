@@ -23,6 +23,7 @@ class ClientType(UserResourceTypeMixin):
     is_internal: strawberry.auto
 
     name = string_field(Client.name)
+    slug = string_field(Client.slug)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -109,6 +110,7 @@ class ProjectType(UserResourceTypeMixin):
 
     name = string_field(Project.name)
     short_name = string_field(Project.short_name)
+    slug = string_field(Project.slug)
     description = string_field(Project.description)
 
     stack = string_field(Project.stack, metadata=CONTEXT)

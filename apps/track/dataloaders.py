@@ -69,6 +69,12 @@ def load_restored_by_item_id(keys: list[int]) -> list[int | None]:
     return [restored_by.get(key) for key in keys]
 
 
+def load_scoping_folder(keys: list[int]) -> list[str | None]:
+    contracts = Contract.objects.filter(id__in=keys).select_related("project__project_client")
+    _map = {contract.pk: contract.scoping_folder for contract in contracts}
+    return [_map.get(key) for key in keys]
+
+
 def load_contract_changes(keys: list[int]) -> list[list["ContractChangeType"]]:
     _map = defaultdict(list)
     for obj in ContractChange.objects.filter(contract__in=keys):
@@ -100,6 +106,10 @@ class TrackDataLoader:
     @cached_property
     def load_restored_by_item_id(self):
         return DataLoader(load_fn=sync_to_async(load_restored_by_item_id))
+
+    @cached_property
+    def load_scoping_folder(self):
+        return DataLoader(load_fn=sync_to_async(load_scoping_folder))
 
     @cached_property
     def load_contract_changes(self):

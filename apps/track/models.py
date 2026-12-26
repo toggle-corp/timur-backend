@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.api_token.models import ApiToken
 from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
-from apps.project.models import Project, ProjectRepository
+from apps.project.models import Project, ProjectRepository, validate_slug
 from apps.user.models import User
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
@@ -48,6 +48,13 @@ class Contract(UserResource):
         blank=True,
         help_text=_("Hours agreed with the client, when they differ from the estimate."),
     )
+    slug = models.CharField(
+        max_length=17,
+        null=True,
+        blank=True,
+        validators=[validate_slug],
+        help_text=_("Last part of the scoping folder and the GitHub label: changing it means renaming both."),
+    )
 
     # Context for people and agents working on the contract
     scope = models.TextField(blank=True, help_text=_("What the contract covers."))
@@ -61,10 +68,20 @@ class Contract(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
-        constraints = [client_id_not_blank_constraint("track", "contract")]
+        constraints = [
+            client_id_not_blank_constraint("track", "contract"),
+            models.UniqueConstraint(fields=("project", "slug"), name="contract_project_unique_slug"),
+        ]
         permissions = [
             ("manage_contracts", _("Can plan and apply bulk contract changes through the API")),
         ]
+
+    @property
+    def scoping_folder(self) -> str | None:
+        """`<client>/<project>/<contract>` in the scoping repository; None until all three have a slug."""
+        # NOTE: N+1, load_scoping_folder in ./dataloaders.py is the batched version
+        slugs = (self.project.project_client.slug, self.project.slug, self.slug)
+        return "/".join(slugs) if all(slugs) else None
 
     @typing.override
     def __str__(self):

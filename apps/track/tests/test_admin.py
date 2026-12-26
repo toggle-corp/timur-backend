@@ -9,6 +9,7 @@ from django.urls import reverse
 from reversion.models import Version
 from ulid import ULID
 
+from apps.api_token.tests.test_scopes import ScopeTestCase
 from apps.common import admin as common_admin
 from apps.common.factories import EventFactory
 from apps.common.models import Event
@@ -514,3 +515,19 @@ class TestTaskRepositoryAdmin(TestCase):
         before = self._repository_queries()
         TaskFactory.create_batch(5, contract=self.contract, **self.ur)
         assert self._repository_queries() == before
+
+
+class TestScopingFolder(ScopeTestCase):
+    def test_contract_page_shows_the_folder_or_what_is_missing(self):
+        self.user.is_staff = self.user.is_superuser = True
+        self.user.save()
+        self.client.force_login(self.user)
+        contract = self.task.contract
+        url = f"/admin/track/contract/{contract.pk}/change/"
+        for page in (url, "/admin/track/contract/add/"):
+            assert b"Needs a slug" in self.client.get(page).content
+        project = contract.project
+        for record, slug in ((project.project_client, "acme"), (project, "booking"), (contract, "app2026")):
+            record.slug = slug
+            record.save()
+        assert b"acme/booking/app2026" in self.client.get(url).content

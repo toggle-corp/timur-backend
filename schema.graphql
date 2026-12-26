@@ -450,6 +450,7 @@ type ClientType implements UserResourceTypeMixin {
   id: ID!
   isInternal: Boolean!
   name: String!
+  slug: String
 }
 
 type ClientTypeCountList {
@@ -555,6 +556,7 @@ type ContractType implements UserResourceTypeMixin {
   contractedHours: Float
   name: String!
   description: String
+  slug: String
   kind: ContractKindEnum
   kindDisplay: String
   status: ContractStatusEnum
@@ -568,6 +570,11 @@ type ContractType implements UserResourceTypeMixin {
 
   """Sum of all task's estimated hours under this contract"""
   totalTasksEstimatedHours: Float!
+
+  """
+  <client>/<project>/<contract> in the scoping repository; null until all three have a slug
+  """
+  scopingFolder: String
 
   """Changes to the contract's hours, oldest first"""
   changes: [ContractChangeType!]!
@@ -1247,6 +1254,7 @@ type ProjectType implements UserResourceTypeMixin {
   projectManagerId: ID
   name: String!
   shortName: String!
+  slug: String
   description: String
   stack: String
   docsUrl: String

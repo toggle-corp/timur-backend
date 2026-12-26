@@ -17,7 +17,7 @@ from .models import Client, Contractor, Deadline, Project, ProjectRepository
 @admin.register(Client)
 class ClientAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
-    list_display = ("name", "is_internal")
+    list_display = ("name", "slug", "is_internal")
     list_filter = ("is_internal",)
 
 
@@ -117,4 +117,4 @@ class ProjectAdmin(VersionAdmin, UserResourceAdmin):
     autocomplete_fields = ("tech_lead", "project_manager")
     inlines = [ProjectRepositoryInline]
 
-    list_display = ("name", "slide_order", "tech_lead", "project_manager")
+    list_display = ("name", "slug", "slide_order", "tech_lead", "project_manager")

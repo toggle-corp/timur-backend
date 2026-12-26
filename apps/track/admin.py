@@ -6,6 +6,7 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import models, transaction
 from django.http import HttpRequest
+from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
@@ -58,8 +59,17 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     inlines = [ContractChangeInline, ContractTaskInline]
 
     @typing.override
+    def get_readonly_fields(self, *args, **kwargs):
+        return [*super().get_readonly_fields(*args, **kwargs), "get_scoping_folder"]  # type: ignore[reportAttributeAccessIssue]
+
+    @admin.display(description="Scoping folder")
+    def get_scoping_folder(self, obj):
+        folder = obj.scoping_folder if obj.pk else None
+        return folder or _("Needs a slug on the client, the project and the contract")
+
+    @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:
-        return super().get_queryset(request).select_related("created_by", "project")
+        return super().get_queryset(request).select_related("created_by", "project__project_client")
 
     @admin.display(ordering="project__name", description="Project")
     def get_project(self, obj):

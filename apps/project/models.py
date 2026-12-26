@@ -1,6 +1,7 @@
 import typing
 
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -9,9 +10,23 @@ from apps.user.models import User
 
 MANAGE_DEADLINES_PERM = "project.manage_deadlines"
 
+# The scoping folder of a contract is <client>/<project>/<contract>, and its GitHub label joins the same slugs with
+# hyphens: a hyphen inside a slug would make two folders share a label. The lengths keep the label
+# `contract:<client>-<project>-<contract>` within GitHub's 50 characters.
+validate_slug = RegexValidator(r"^[a-z0-9]+\Z", _("Use lower case letters and digits only."))
+SLUG_HELP = _("Part of the scoping folder and the GitHub label of its contracts: changing it means renaming both.")
+
 
 class Client(UserResource):
     name = models.CharField(max_length=225)
+    slug = models.CharField(
+        max_length=10,
+        null=True,
+        blank=True,
+        unique=True,
+        validators=[validate_slug],
+        help_text=SLUG_HELP,
+    )
     is_internal = models.BooleanField(
         default=False,
         help_text=_("The organisation itself; its projects are not billed to a client"),
@@ -33,6 +48,13 @@ class Contractor(UserResource):
 class Project(UserResource):
     name = models.CharField(max_length=225)
     short_name = models.CharField(max_length=10)
+    slug = models.CharField(
+        max_length=12,
+        null=True,
+        blank=True,
+        validators=[validate_slug],
+        help_text=SLUG_HELP,
+    )
     description = models.TextField(blank=True)
     # TODO: Validate image size for optimal performance
     logo = models.ImageField(
@@ -95,6 +117,9 @@ class Project(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
+        constraints = [
+            models.UniqueConstraint(fields=("project_client", "slug"), name="project_client_unique_slug"),
+        ]
 
     @typing.override
     def __str__(self):

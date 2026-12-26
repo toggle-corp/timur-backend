@@ -7,9 +7,12 @@ from django.core.exceptions import ValidationError
 from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import ProjectRepository
+from apps.project.models import Client, Project, ProjectRepository
 from apps.track.factories import ContractFactory, TaskFactory
 from apps.track.models import Contract, ContractChange
+
+if typing.TYPE_CHECKING:
+    from django.db import models
 
 S = ApiTokenScope
 
@@ -40,6 +43,8 @@ CONTRACT = """
           startDate
           endDate
           contractedHours
+          slug
+          scopingFolder
           changes { date hours reason }
           scope
           definitionOfDone
@@ -56,8 +61,9 @@ class TestProjectAndContractContext(ScopeTestCase):
         super().setUpClass()
         ur = dict(created_by=cls.user, modified_by=cls.user)
         cls.project = ProjectFactory.create(
-            project_client=ClientFactory.create(**ur),
+            project_client=ClientFactory.create(slug="acme", **ur),
             contractor=ContractorFactory.create(**ur),
+            slug="booking",
             tech_lead=cls.user,
             stack="Django, React",
             risks="One person knows the deploys",
@@ -83,6 +89,7 @@ class TestProjectAndContractContext(ScopeTestCase):
             start_date=datetime.date(2026, 1, 1),
             end_date=datetime.date(2026, 6, 30),
             contracted_hours=400,
+            slug="app2026",
             scope="The booking flow",
             **ur,
         )
@@ -105,6 +112,7 @@ class TestProjectAndContractContext(ScopeTestCase):
         contract = self.query_check(CONTRACT, variables={"pk": self.gID(self.contract.pk)})["data"]["private"]["contract"]
         assert (contract["kind"], contract["status"]) == ("FIXED_PRICE", "ACTIVE")
         assert (contract["startDate"], contract["endDate"], contract["contractedHours"]) == ("2026-01-01", "2026-06-30", 400)
+        assert (contract["slug"], contract["scopingFolder"]) == ("app2026", "acme/booking/app2026")
         assert contract["changes"] == [{"date": "2026-03-01", "hours": 40, "reason": "Payment provider added"}]
         assert (contract["scope"], contract["definitionOfDone"]) == ("The booking flow", None)
 
@@ -153,6 +161,51 @@ class TestValidation(ScopeTestCase):
         query = "query ($pk: ID!) { private { contract(pk: $pk) { status statusDisplay } } }"
         data = self.query_check(query, variables={"pk": self.gID(contract.pk)})["data"]["private"]["contract"]
         assert data == {"status": "LOST", "statusDisplay": "Lost"}
+
+    def test_slugs_are_unique_within_their_parent(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        contractor = self.task.contract.project.contractor
+        acme, other = (ClientFactory.create(slug=slug, **ur) for slug in ("acme", "other"))
+        project = ProjectFactory.create(project_client=acme, contractor=contractor, slug="booking", **ur)
+        same = ProjectFactory.create(project_client=other, contractor=contractor, slug="booking", **ur)
+        ContractFactory.create(project=project, slug="app2026", **ur)
+        ContractFactory.create(project=same, slug="app2026", **ur)
+        for duplicate in (
+            ClientFactory.build(slug="acme", **ur),
+            ProjectFactory.build(project_client=acme, contractor=contractor, slug="booking", **ur),
+            ContractFactory.build(project=project, slug="app2026", **ur),
+        ):
+            with pytest.raises(ValidationError, match="already exists"):
+                duplicate.full_clean()
+
+    def test_slugs_have_only_lower_case_letters_and_digits(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        for slug in ("app-2026", "App2026", "app 2026", "app/2026", "app2026\n"):
+            with pytest.raises(ValidationError, match="lower case letters and digits"):
+                ContractFactory.build(project=self.task.contract.project, slug=slug, **ur).full_clean()
+
+    def test_the_longest_label_fits_github(self):
+        slugs = [typing.cast("models.CharField", model._meta.get_field("slug")) for model in (Client, Project, Contract)]
+        assert len("contract:--") + sum(slug.max_length or 0 for slug in slugs) <= 50
+
+    def test_no_scoping_folder_until_all_three_slugs_are_set(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(slug="acme", **ur),
+            contractor=self.task.contract.project.contractor,
+            **ur,
+        )
+        contract = ContractFactory.create(project=project, slug="app2026", **ur)
+        # slugs are optional: several records can have none
+        ContractFactory.create(project=project, **ur)
+        ContractFactory.create(project=project, **ur)
+        query = "query ($pk: ID!) { private { contract(pk: $pk) { scopingFolder } } }"
+        variables = {"pk": self.gID(contract.pk)}
+        for slug, expected in ((None, None), ("booking", "acme/booking/app2026")):
+            project.slug = slug
+            project.save(update_fields=["slug"])
+            content = self.token_query(query, [S.PROJECT_READ], variables)
+            assert content["data"]["private"]["contract"] == {"scopingFolder": expected}
 
     def test_task_repository_of_the_same_project(self):
         ur = dict(created_by=self.user, modified_by=self.user)
