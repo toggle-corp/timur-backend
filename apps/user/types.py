@@ -76,8 +76,12 @@ def context_field(name: str):
 @strawberry_django.type(User)
 class UserType(UserBaseType):
     is_active: strawberry.auto
-    date_joined: strawberry.auto
+    joined_on: strawberry.auto
     left_on: strawberry.auto
+
+    @strawberry.field(description="Day and month of the birthday, as MM-DD")
+    def birthday(self, user: strawberry.Parent[User]) -> str | None:
+        return user.birthday and f"{user.birthday:%m-%d}"
 
     focus_areas = context_field("focus_areas")
     skills = context_field("skills")

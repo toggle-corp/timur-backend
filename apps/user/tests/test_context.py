@@ -1,7 +1,9 @@
 import datetime
 import typing
 
+import pytest
 from django.contrib.auth.models import Permission
+from django.core.exceptions import ValidationError
 
 from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
@@ -13,7 +15,7 @@ USER = """
     query ($pk: ID!) {
       private {
         users(filters: { id: { exact: $pk } }) {
-          items { isActive leftOn skills focusAreas }
+          items { isActive joinedOn leftOn birthday skills focusAreas }
         }
       }
     }
@@ -27,7 +29,12 @@ class TestPeopleContext(ScopeTestCase):
     def setUpClass(cls):
         super().setUpClass()
         cls.person = UserFactory.create(skills="Django, PostGIS", focus_areas="Helix")
-        cls.leaver = UserFactory.create(is_active=False, left_on=datetime.date(2026, 10, 31))
+        cls.leaver = UserFactory.create(
+            is_active=False,
+            joined_on=datetime.date(2024, 2, 1),
+            left_on=datetime.date(2026, 10, 31),
+            birthday=datetime.date(1995, 3, 9),
+        )
         cls.manager = UserFactory.create()
         cls.manager.user_permissions.add(Permission.objects.get(codename="view_user_context"))
 
@@ -39,14 +46,29 @@ class TestPeopleContext(ScopeTestCase):
         return items[0]
 
     def test_only_the_person_and_people_with_the_permission_see_it(self):
-        expected = {"isActive": True, "leftOn": None, "skills": "Django, PostGIS", "focusAreas": "Helix"}
+        expected = {
+            "isActive": True,
+            "joinedOn": None,
+            "leftOn": None,
+            "birthday": None,
+            "skills": "Django, PostGIS",
+            "focusAreas": "Helix",
+        }
         assert self.person_as(self.manager) == expected
         assert self.person_as(self.person) == expected
         assert self.person_as(self.user) == {**expected, "skills": None, "focusAreas": None}
 
     def test_people_who_left(self):
         leaver = self.person_as(self.user, self.leaver)
-        assert (leaver["isActive"], leaver["leftOn"]) == (False, "2026-10-31")
+        assert (leaver["isActive"], leaver["joinedOn"], leaver["leftOn"]) == (False, "2024-02-01", "2026-10-31")
+
+    def test_birthdays_show_no_year(self):
+        assert self.person_as(self.user, self.leaver)["birthday"] == "03-09"
+
+    def test_leaving_date_is_not_before_the_joining_date(self):
+        self.leaver.left_on = datetime.date(2024, 1, 31)
+        with pytest.raises(ValidationError, match="before the joining date"):
+            self.leaver.clean()
 
     def test_me_shows_my_own_context(self):
         self.force_login(self.person)

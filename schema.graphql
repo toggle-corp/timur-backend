@@ -1916,8 +1916,11 @@ type UserType implements UserBaseType {
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
   isActive: Boolean!
-  dateJoined: DateTime!
+  joinedOn: Date
   leftOn: Date
+
+  """Day and month of the birthday, as MM-DD"""
+  birthday: String
   focusAreas: String
   skills: String
   growingInto: String

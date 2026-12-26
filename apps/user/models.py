@@ -2,6 +2,7 @@
 import typing
 
 from django.contrib.auth.models import AbstractUser
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
@@ -30,10 +31,22 @@ class User(AbstractUser):
     )
     display_picture = models.URLField(null=True, blank=True)
     department = models.PositiveSmallIntegerField(choices=Department.choices, null=True, blank=True)
+    joined_on = models.DateField(
+        _("Joined at"),
+        null=True,
+        blank=True,
+        help_text=_("First working day. The account's own date joined is when the account was made."),
+    )
     left_on = models.DateField(
+        _("Left at"),
         null=True,
         blank=True,
         help_text=_("Last working day of a person who left"),
+    )
+    birthday = models.DateField(
+        null=True,
+        blank=True,
+        help_text=_("Only the day and month are shown outside the admin."),
     )
 
     # TODO: This is a hacky way to exclude useres from standup slides, for better integration implement
@@ -60,6 +73,12 @@ class User(AbstractUser):
     @typing.override
     def __str__(self):
         return self.email or str(self.pk)
+
+    @typing.override
+    def clean(self):
+        super().clean()
+        if self.joined_on and self.left_on and self.left_on < self.joined_on:
+            raise ValidationError({"left_on": _("The leaving date can't be before the joining date.")})
 
     @typing.override
     def save(self, *args, **kwargs):

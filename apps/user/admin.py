@@ -98,6 +98,8 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
         "first_name",
         "last_name",
         "department",
+        "joined_on",
+        "left_on",
         "is_staff",
         "assign_for_standup",
         "exclude_from_slides",
@@ -136,6 +138,7 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
                 ),
             },
         ),
+        (_("Employment"), {"fields": ("is_active", "joined_on", "left_on", "birthday")}),
         (
             _("Standup"),
             {
@@ -149,7 +152,6 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
             _("Permissions"),
             {
                 "fields": (
-                    "is_active",
                     "is_staff",
                     "is_superuser",
                     "groups",
@@ -157,7 +159,7 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
                 ),
             },
         ),
-        (_("Important dates"), {"fields": ("last_login", "date_joined", "left_on")}),
+        (_("Important dates"), {"fields": ("last_login", "date_joined")}),
         (
             _("Context"),
             {
