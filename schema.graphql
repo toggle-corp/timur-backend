@@ -1079,7 +1079,7 @@ type PrivateQuery {
   changeBatchItems(filters: ChangeBatchItemFilter, order: ChangeBatchItemOrder, pagination: OffsetPaginationInput): ChangeBatchItemTypeCountList!
 
   """
-  Sums of the time entries of all users, grouped by up to 4 dimensions. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 731 days. Returns at most 5000 rows per page (1000 without pagination).
+  Sums of the time entries of all users, grouped by up to 4 dimensions. Superusers and users who can view or manage all time entries only. dateGte..dateLte covers at most 731 days. Returns at most 5000 rows per page (1000 without pagination).
   """
   timeEntryAggregates(
     dateGte: Date!
@@ -1109,7 +1109,7 @@ type PrivateQuery {
   journal(date: Date!): JournalType
 
   """
-  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can manage all time entries only. dateGte..dateLte covers at most 366 days.
+  Leave and work-from-home days of all users, one item per user and day with leave or work from home, ordered by date and user. Superusers and users who can view or manage all time entries only. dateGte..dateLte covers at most 366 days.
   """
   userAvailabilities(
     dateGte: Date!

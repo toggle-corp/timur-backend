@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import API_TOKEN_SCOPE_PERMISSIONS, ApiTokenScope
-from apps.track.permissions import CHANGE_BATCH_PERMS
+from apps.track.permissions import CHANGE_BATCH_PERMS, TIME_ENTRY_READ_PERMS
 from apps.user.factories import UserFactory
 from apps.user.models import User
 from main.tests import TestCase
@@ -125,9 +125,9 @@ class TestMyApiTokens(TestCase):
             "DEADLINE_WRITE": "Manage deadlines",
             "EVENT_WRITE": "Manage events",
             "QUOTE_WRITE": "Manage quotes",
-            "TIME_ENTRY_READ": "Manage all time entries",
+            "TIME_ENTRY_READ": "View or manage all time entries",
             "TIME_ENTRY_WRITE": "Manage all time entries",
-            "LEAVE_READ": "Manage all time entries",
+            "LEAVE_READ": "View or manage all time entries",
             "CHANGE_AUDIT_READ": "Manage time entries, tasks, contracts, deadlines, events or quotes",
         }
 
@@ -143,6 +143,11 @@ class TestMyApiTokens(TestCase):
     def test_change_audit_permissions_match_its_query(self):
         permissions, _label = API_TOKEN_SCOPE_PERMISSIONS[ApiTokenScope.CHANGE_AUDIT_READ]
         assert set(permissions) == set(CHANGE_BATCH_PERMS)
+
+    def test_read_permissions_match_their_queries(self):
+        for scope in (ApiTokenScope.TIME_ENTRY_READ, ApiTokenScope.LEAVE_READ):
+            permissions, _label = API_TOKEN_SCOPE_PERMISSIONS[scope]
+            assert set(permissions) == set(TIME_ENTRY_READ_PERMS), scope
 
     def test_usable_scopes(self):
         query = "query { private { myUsableApiTokenScopes } }"

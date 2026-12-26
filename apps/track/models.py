@@ -12,6 +12,7 @@ from apps.project.models import Project
 from apps.user.models import User
 
 MANAGE_ALL_TIME_ENTRIES_PERM = "track.manage_all_time_entries"
+VIEW_ALL_TIME_ENTRIES_PERM = "track.view_all_time_entries"
 MANAGE_TASKS_PERM = "track.manage_tasks"
 MANAGE_CONTRACTS_PERM = "track.manage_contracts"
 
@@ -136,6 +137,7 @@ class TimeEntry(models.Model):
         verbose_name_plural = _("time entries")
         permissions = [
             ("manage_all_time_entries", _("Can read and change the time entries of all users through the API")),
+            ("view_all_time_entries", _("Can read the leave and time totals of all users through the API")),
         ]
         indexes = [
             models.Index(fields=["date", "user"]),

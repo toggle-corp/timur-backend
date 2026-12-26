@@ -20,7 +20,7 @@ from .enums import TimeEntryAggregateGroupByEnum
 from .filters import ChangeBatchFilter, ChangeBatchItemFilter, ContractFilter, TaskFilter, TimeEntryFilter
 from .models import ChangeBatch, ChangeBatchItem, TimeEntry
 from .orders import ChangeBatchItemOrder, ChangeBatchOrder, ContractOrder, TaskOrder, TimeEntryOrder
-from .permissions import change_batch_managers_only, time_entry_managers_only
+from .permissions import change_batch_managers_only, time_entry_managers_only, time_entry_viewers_only
 from .types import (
     ChangeBatchItemType,
     ChangeBatchType,
@@ -111,11 +111,11 @@ class PrivateQuery:
     @strawberry_django.field(
         description=(
             "Sums of the time entries of all users, grouped by up to"
-            f" {aggregates.MAX_GROUP_BY} dimensions. Superusers and users who can manage all time entries only."
-            f" dateGte..dateLte covers at most {aggregates.MAX_DAYS} days. Returns at most {aggregates.MAX_LIMIT}"
+            f" {aggregates.MAX_GROUP_BY} dimensions. Superusers and users who can view or manage all time entries"
+            f" only. dateGte..dateLte covers at most {aggregates.MAX_DAYS} days. Returns at most {aggregates.MAX_LIMIT}"
             f" rows per page ({aggregates.DEFAULT_LIMIT} without pagination)."
         ),
-        extensions=[time_entry_managers_only()],
+        extensions=[time_entry_viewers_only()],
         metadata=field_scope(ApiTokenScope.TIME_ENTRY_READ),
     )
     async def time_entry_aggregates(

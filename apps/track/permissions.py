@@ -4,9 +4,15 @@ from apps.common.models import MANAGE_EVENTS_PERM
 from apps.project.models import MANAGE_DEADLINES_PERM
 from apps.standup.models import MANAGE_QUOTES_PERM
 
-from .models import MANAGE_ALL_TIME_ENTRIES_PERM, MANAGE_CONTRACTS_PERM, MANAGE_TASKS_PERM
+from .models import (
+    MANAGE_ALL_TIME_ENTRIES_PERM,
+    MANAGE_CONTRACTS_PERM,
+    MANAGE_TASKS_PERM,
+    VIEW_ALL_TIME_ENTRIES_PERM,
+)
 
 TIME_ENTRY_PERMISSION_MESSAGE = "Only users who can manage all time entries can access this"
+TIME_ENTRY_READ_PERMISSION_MESSAGE = "Only users who can view or manage all time entries can access this"
 TASK_PERMISSION_MESSAGE = "Only users who can manage tasks can access this"
 CONTRACT_PERMISSION_MESSAGE = "Only users who can manage contracts can access this"
 DEADLINE_PERMISSION_MESSAGE = "Only users who can manage deadlines can access this"
@@ -15,6 +21,9 @@ QUOTE_PERMISSION_MESSAGE = "Only users who can manage quotes can access this"
 CHANGE_BATCH_PERMISSION_MESSAGE = (
     "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this"
 )
+
+# Permissions that let a user read every user's leave and time entry sums
+TIME_ENTRY_READ_PERMS = [VIEW_ALL_TIME_ENTRIES_PERM, MANAGE_ALL_TIME_ENTRIES_PERM]
 
 # Permissions that let a user plan, apply and read change batches, one per kind
 CHANGE_BATCH_PERMS = [
@@ -43,6 +52,14 @@ def time_entry_managers_only() -> HasPerm:
     Superusers and users with the permission to manage all time entries
     """
     return _managers_only(MANAGE_ALL_TIME_ENTRIES_PERM, TIME_ENTRY_PERMISSION_MESSAGE)
+
+
+def time_entry_viewers_only() -> HasPerm:
+    """
+    Superusers and users with the permission to view or to manage all time entries. For leave and time entry
+    sums, not for single time entries
+    """
+    return _managers_only(TIME_ENTRY_READ_PERMS, TIME_ENTRY_READ_PERMISSION_MESSAGE)
 
 
 def task_managers_only() -> HasPerm:

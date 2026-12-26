@@ -135,7 +135,8 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         " permission to manage quotes.",
     ),
     ApiTokenScope.TIME_ENTRY_READ: _(
-        "Read the time entries of every user. Includes Your time entries: read. Only works for users with the"
+        "Read the time entries of every user and their sums. Includes Your time entries: read. Sums work for users"
+        " with the permission to view or to manage all time entries. Single time entries only work for users with the"
         " permission to manage all time entries.",
     ),
     ApiTokenScope.TIME_ENTRY_WRITE: _(
@@ -148,7 +149,7 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
-        " permission to manage all time entries.",
+        " permission to view or to manage all time entries.",
     ),
 }
 
@@ -182,8 +183,9 @@ API_TOKEN_RESOURCES = {
     "time_entry": (
         _("All users' time entries"),
         _(
-            "Time entries of every user, and bulk changes to them. Only for users with the permission to manage all"
-            " time entries.",
+            "Time entries of every user, their sums, and bulk changes to them. Sums for users with the permission to"
+            " view or to manage all time entries. Single time entries and changes only for users with the permission"
+            " to manage all time entries.",
         ),
     ),
     "change_audit": (
@@ -193,7 +195,8 @@ API_TOKEN_RESOURCES = {
     "leave": (
         _("All users' leave & WFH"),
         _(
-            "Leave and work-from-home days of every user. Only for users with the permission to manage all time entries.",
+            "Leave and work-from-home days of every user. Only for users with the permission to view or to manage all"
+            " time entries.",
         ),
     ),
 }
@@ -203,15 +206,20 @@ API_TOKEN_RESOURCES = {
 # let the user do)
 # NOTE: Permissions are written out rather than imported, as the models of these apps import this module
 _MANAGE_ALL_TIME_ENTRIES = (("track.manage_all_time_entries",), _("Manage all time entries"))
+# Same permissions as `time_entry_viewers_only` in apps/track/permissions.py
+_VIEW_ALL_TIME_ENTRIES = (
+    ("track.view_all_time_entries", "track.manage_all_time_entries"),
+    _("View or manage all time entries"),
+)
 API_TOKEN_SCOPE_PERMISSIONS = {
     ApiTokenScope.TASK_WRITE: (("track.manage_tasks",), _("Manage tasks")),
     ApiTokenScope.CONTRACT_WRITE: (("track.manage_contracts",), _("Manage contracts")),
     ApiTokenScope.DEADLINE_WRITE: (("project.manage_deadlines",), _("Manage deadlines")),
     ApiTokenScope.EVENT_WRITE: (("common.manage_events",), _("Manage events")),
     ApiTokenScope.QUOTE_WRITE: (("standup.manage_quotes",), _("Manage quotes")),
-    ApiTokenScope.TIME_ENTRY_READ: _MANAGE_ALL_TIME_ENTRIES,
+    ApiTokenScope.TIME_ENTRY_READ: _VIEW_ALL_TIME_ENTRIES,
     ApiTokenScope.TIME_ENTRY_WRITE: _MANAGE_ALL_TIME_ENTRIES,
-    ApiTokenScope.LEAVE_READ: _MANAGE_ALL_TIME_ENTRIES,
+    ApiTokenScope.LEAVE_READ: _VIEW_ALL_TIME_ENTRIES,
     # Same permissions as `change_batch_managers_only` in apps/track/permissions.py
     ApiTokenScope.CHANGE_AUDIT_READ: (
         (

@@ -435,7 +435,7 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
         self.user.user_permissions.clear()
         content = self._query([S.TIME_ENTRY_READ], ["USER"])
         assert content["data"] is None
-        assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
+        assert self.error_messages(content) == {"Only users who can view or manage all time entries can access this"}
 
     def test_group_by_other_resources_needs_their_scope(self):
         for group_by, scope in (
@@ -534,7 +534,7 @@ class TestUserAvailabilitiesScope(ScopeTestCase):
         self.user.user_permissions.clear()
         content = self.token_query(self.QUERY, [S.LEAVE_READ])
         assert content["data"] is None
-        assert self.error_messages(content) == {"Only users who can manage all time entries can access this"}
+        assert self.error_messages(content) == {"Only users who can view or manage all time entries can access this"}
 
     def test_not_added_to_existing_scopes(self):
         assert "leave:read" not in with_implied_scopes(scope.value for scope in S if scope != S.LEAVE_READ)

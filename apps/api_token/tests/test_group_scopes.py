@@ -1,11 +1,13 @@
 """
-Token scopes that need a permission work for the members of the group that holds it
+Token scopes that need a permission work for the users and group members that hold it
 """
 
 import datetime
 import typing
 
-from apps.api_token.scopes import ApiTokenScope
+from apps.api_token.scopes import API_TOKEN_SCOPE_PERMISSIONS, ApiTokenScope
+from apps.journal.factories import JournalFactory
+from apps.journal.models import Journal
 from apps.project.models import Deadline
 from apps.track.factories import TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem
@@ -17,6 +19,7 @@ from apps.track.tests.test_change_batches import (
     CHANGE_BATCH_ITEMS,
     CHANGE_BATCHES,
     DISCARD,
+    user_with_perms,
 )
 from apps.user.factories import UserFactory, group_member
 from apps.user.groups import PROJECT_MANAGER, QUOTE_MANAGER
@@ -25,6 +28,7 @@ S = ApiTokenScope
 Kind = ChangeBatch.Kind
 
 TIME_ENTRY_DENIED = "Only users who can manage all time entries can access this"
+TIME_ENTRY_READ_DENIED = "Only users who can view or manage all time entries can access this"
 
 READS = {
     "timeEntries": "query { private { timeEntries { count } } }",
@@ -59,39 +63,34 @@ class GroupScopeTestCase(CalendarAndQuoteTestCase):
         cls.project_manager = group_member(PROJECT_MANAGER)
         cls.quote_manager_member = group_member(QUOTE_MANAGER)
         cls.outsider = UserFactory.create(is_staff=True)
+        cls.time_entry_viewer = user_with_perms("view_all_time_entries")
 
     @typing.override
     def setUp(self):
         super().setUp()
         self.time_entry = TimeEntryFactory.create(user=self.owner, task=self.task, date=datetime.date(2026, 12, 2))
+        JournalFactory.create(user=self.owner, date=datetime.date(2026, 12, 3), leave_type=Journal.LeaveType.FULL)
 
     def request(self, user, scopes: list[ApiTokenScope], query: str, variables: dict | None = None) -> dict:
         return self.token_request(query, scopes, variables, user=user)
 
+    def session_request(self, user, query: str, variables: dict | None = None) -> dict:
+        self.client.force_login(user)
+        response = self.client.post(
+            "/graphql/",
+            data={"query": query, "variables": variables},
+            content_type="application/json",
+        )
+        self.client.logout()
+        return response.json()
 
-class TestReadScopes(GroupScopeTestCase):
-    CASES = (
-        (S.TIME_ENTRY_READ, "timeEntries"),
-        (S.TIME_ENTRY_READ, "timeEntryAggregates"),
-        (S.LEAVE_READ, "userAvailabilities"),
-    )
+    def requests(self, user, scopes: list[ApiTokenScope], query: str, variables: dict | None = None) -> list[dict]:
+        """
+        The response by token with the scopes, then by session
+        """
+        return [self.request(user, scopes, query, variables), self.session_request(user, query, variables)]
 
-    def test_project_manager_passes(self):
-        for scope, field in self.CASES:
-            content = self.request(self.project_manager, [scope], READS[field])
-            assert "errors" not in content, (field, content)
-            assert content["data"]["private"][field] is not None, field
-
-    def test_other_users_are_denied(self):
-        for user in (self.quote_manager_member, self.outsider):
-            for scope, field in self.CASES:
-                content = self.request(user, [scope], READS[field])
-                assert content["data"] is None, (field, content)
-                assert self.error_messages(content) == {TIME_ENTRY_DENIED}, field
-
-
-class TestWriteScopes(GroupScopeTestCase):
-    def cases(self) -> list[tuple[str, ApiTokenScope, dict, str]]:
+    def write_cases(self) -> list[tuple[str, ApiTokenScope, dict, str]]:
         """
         Kind name, write scope, an update item, and the error of users without the permission
         """
@@ -149,12 +148,40 @@ class TestWriteScopes(GroupScopeTestCase):
         content = self.request(user, [scope], DISCARD, {"id": self.gID(batch.pk)})
         assert content["data"]["private"]["discardChangeBatch"]["ok"] is True, (kind, content)
 
+
+class TestReadScopes(GroupScopeTestCase):
+    CASES = (
+        (S.TIME_ENTRY_READ, "timeEntries"),
+        (S.TIME_ENTRY_READ, "timeEntryAggregates"),
+        (S.LEAVE_READ, "userAvailabilities"),
+    )
+    DENIED = {
+        "timeEntries": TIME_ENTRY_DENIED,
+        "timeEntryAggregates": TIME_ENTRY_READ_DENIED,
+        "userAvailabilities": TIME_ENTRY_READ_DENIED,
+    }
+
+    def test_project_manager_passes(self):
+        for scope, field in self.CASES:
+            content = self.request(self.project_manager, [scope], READS[field])
+            assert "errors" not in content, (field, content)
+            assert content["data"]["private"][field] is not None, field
+
+    def test_other_users_are_denied(self):
+        for user in (self.quote_manager_member, self.outsider):
+            for scope, field in self.CASES:
+                content = self.request(user, [scope], READS[field])
+                assert content["data"] is None, (field, content)
+                assert self.error_messages(content) == {self.DENIED[field]}, field
+
+
+class TestWriteScopes(GroupScopeTestCase):
     def test_project_manager_passes_every_kind(self):
-        for kind, scope, item, _denied in self.cases():
+        for kind, scope, item, _denied in self.write_cases():
             self.plan_apply_and_discard(self.project_manager, kind, scope, item)
 
     def test_quote_manager_passes_quotes_only(self):
-        for kind, scope, item, denied in self.cases():
+        for kind, scope, item, denied in self.write_cases():
             if kind == "Quote":
                 self.plan_apply_and_discard(self.quote_manager_member, kind, scope, item)
                 continue
@@ -162,13 +189,13 @@ class TestWriteScopes(GroupScopeTestCase):
             assert self.error_messages(content) == {denied}, kind
 
     def test_outsider_is_denied(self):
-        for kind, scope, item, denied in self.cases():
+        for kind, scope, item, denied in self.write_cases():
             content = self.plan(self.outsider, kind, scope, item)
             assert content["data"] is None, (kind, content)
             assert self.error_messages(content) == {denied}, kind
 
     def test_outsider_cannot_apply_or_discard(self):
-        content = self.plan(self.project_manager, "Task", S.TASK_WRITE, self.cases()[1][2])
+        content = self.plan(self.project_manager, "Task", S.TASK_WRITE, self.write_cases()[1][2])
         batch = self.planned(content["data"]["private"]["planTaskBatch"])
         for query in (APPLY, DISCARD):
             content = self.request(self.outsider, [S.TASK_WRITE], query, {"id": self.gID(batch.pk)})
@@ -245,3 +272,88 @@ class TestChangeAuditScope(GroupScopeTestCase):
         for content in self.read(self.outsider):
             assert content["data"] is None, content
             assert self.error_messages(content) == {CHANGE_BATCH_DENIED}
+
+
+class TestTimeEntryViewer(GroupScopeTestCase):
+    """
+    The permission to view all time entries reads leave and time entry sums of every user, and nothing else
+    """
+
+    def viewers(self) -> list:
+        return [self.time_entry_viewer]
+
+    def test_reads_sums_and_leave(self):
+        for user in self.viewers():
+            aggregates, aggregates_by_session = self.requests(user, [S.TIME_ENTRY_READ], READS["timeEntryAggregates"])
+            leave, leave_by_session = self.requests(user, [S.LEAVE_READ], READS["userAvailabilities"])
+            for content in (aggregates, aggregates_by_session):
+                assert "errors" not in content, (user, content)
+                assert content["data"]["private"]["timeEntryAggregates"] == {"totalRows": 1}
+            for content in (leave, leave_by_session):
+                assert "errors" not in content, (user, content)
+                assert content["data"]["private"]["userAvailabilities"] == [{"userId": self.gID(self.owner.pk)}]
+
+    def test_cannot_read_single_time_entries(self):
+        for user in self.viewers():
+            for content in self.requests(user, [S.TIME_ENTRY_READ, S.TIME_ENTRY_WRITE], READS["timeEntries"]):
+                assert content["data"] is None, (user, content)
+                assert self.error_messages(content) == {TIME_ENTRY_DENIED}
+
+    def test_cannot_plan_batches(self):
+        for user in self.viewers():
+            for kind, scope, item, denied in self.write_cases():
+                for content in self.requests(user, [scope], plan_query(kind), self.plan_data([item])):
+                    assert content["data"] is None, (user, kind, content)
+                    assert self.error_messages(content) == {denied}, kind
+
+    def test_cannot_apply_or_discard(self):
+        _kind, scope, item, _denied = self.write_cases()[0]
+        content = self.plan(self.time_entry_manager, "TimeEntry", scope, item)
+        batch = self.planned(content["data"]["private"]["planTimeEntryBatch"])
+        for user in self.viewers():
+            for query in (APPLY, DISCARD):
+                for content in self.requests(user, [scope], query, {"id": self.gID(batch.pk)}):
+                    assert content["data"] is None, (user, content)
+                    assert self.error_messages(content) == {CHANGE_BATCH_DENIED}
+        batch.refresh_from_db()
+        assert batch.state == ChangeBatch.State.PLANNED
+        self.time_entry.refresh_from_db()
+        assert self.time_entry.description != "Moved"
+
+    def test_cannot_read_change_batches(self):
+        for user in self.viewers():
+            for query in (CHANGE_BATCHES, CHANGE_BATCH_ITEMS):
+                for content in self.requests(user, [S.CHANGE_AUDIT_READ], query):
+                    assert content["data"] is None, (user, content)
+                    assert self.error_messages(content) == {CHANGE_BATCH_DENIED}
+
+    def test_usable_scopes(self):
+        no_permission = {scope.name for scope in ApiTokenScope if scope not in API_TOKEN_SCOPE_PERMISSIONS}
+        for user in self.viewers():
+            content = self.session_request(user, "query { private { myUsableApiTokenScopes } }")
+            assert set(content["data"]["private"]["myUsableApiTokenScopes"]) == no_permission | {
+                "LEAVE_READ",
+                "TIME_ENTRY_READ",
+            }
+
+
+class TestTimeEntryManager(GroupScopeTestCase):
+    """
+    The permission to manage all time entries alone reads and changes every user's time entries
+    """
+
+    def test_reads_everything(self):
+        for scope, field in TestReadScopes.CASES:
+            for content in self.requests(self.time_entry_manager, [scope], READS[field]):
+                assert "errors" not in content, (field, content)
+                assert content["data"]["private"][field] is not None, field
+
+    def test_plans_applies_and_discards(self):
+        kind, scope, item, _denied = self.write_cases()[0]
+        self.plan_apply_and_discard(self.time_entry_manager, kind, scope, item)
+
+    def test_usable_scopes(self):
+        content = self.session_request(self.time_entry_manager, "query { private { myUsableApiTokenScopes } }")
+        assert {"LEAVE_READ", "TIME_ENTRY_READ", "TIME_ENTRY_WRITE", "CHANGE_AUDIT_READ"} <= set(
+            content["data"]["private"]["myUsableApiTokenScopes"],
+        )

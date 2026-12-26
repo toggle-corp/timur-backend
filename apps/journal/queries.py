@@ -6,7 +6,7 @@ import strawberry_django
 from django.db import models
 
 from apps.api_token.scopes import ApiTokenScope, field_scope
-from apps.track.permissions import time_entry_managers_only
+from apps.track.permissions import time_entry_viewers_only
 from main.graphql.context import Info
 from main.graphql.limits import limit_error
 
@@ -36,10 +36,10 @@ class PrivateQuery:
     @strawberry_django.field(
         description=(
             "Leave and work-from-home days of all users, one item per user and day with leave or work from home,"
-            " ordered by date and user. Superusers and users who can manage all time entries only."
+            " ordered by date and user. Superusers and users who can view or manage all time entries only."
             f" dateGte..dateLte covers at most {USER_AVAILABILITIES_MAX_DAYS} days."
         ),
-        extensions=[time_entry_managers_only()],
+        extensions=[time_entry_viewers_only()],
         metadata=field_scope(ApiTokenScope.LEAVE_READ),
     )
     async def user_availabilities(

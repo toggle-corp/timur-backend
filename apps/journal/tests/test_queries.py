@@ -81,7 +81,7 @@ class TestUserAvailabilitiesQuery(TestCase):
         content = self._availabilities(assert_errors=True)
         assert content["data"] is None
         assert [error["message"] for error in content["errors"]] == [
-            "Only users who can manage all time entries can access this",
+            "Only users who can view or manage all time entries can access this",
         ]
 
     def test_allowed_for_superusers_and_managers(self):
