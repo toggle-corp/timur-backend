@@ -1612,10 +1612,20 @@ input TimeEntryFilter {
   users: [ID!]
   types: [TimeEntryTypeEnum!]
   statuses: [TimeEntryStatusEnum!]
+
+  """Project of the entries' tasks. Tokens need project:read."""
   project: ID
+
+  """Contract of the entries' tasks. Tokens need project:read."""
   contract: ID
+
+  """Projects of the entries' tasks. Tokens need project:read."""
   projects: [ID!]
+
+  """Contracts of the entries' tasks. Tokens need project:read."""
   contracts: [ID!]
+
+  """Tasks of the entries. Tokens need project:read."""
   tasks: [ID!]
 
   """Departments of the entries' users. Tokens need user:read."""

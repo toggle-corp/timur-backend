@@ -96,49 +96,59 @@ class TimeEntryFilter:
     ) -> tuple[models.QuerySet, models.Q]:
         return queryset, models.Q(**{f"{prefix}status__in": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Project of the entries' tasks. Tokens need project:read.")
     def project(
         self,
+        info: Info,
         queryset: models.QuerySet,
         value: strawberry.ID,
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
         return queryset, models.Q(**{f"{prefix}task__contract__project": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Contract of the entries' tasks. Tokens need project:read.")
     def contract(
         self,
+        info: Info,
         queryset: models.QuerySet,
         value: strawberry.ID,
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
         return queryset, models.Q(**{f"{prefix}task__contract": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Projects of the entries' tasks. Tokens need project:read.")
     def projects(
         self,
+        info: Info,
         queryset: models.QuerySet,
         value: list[strawberry.ID],
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
         return queryset, models.Q(**{f"{prefix}task__contract__project__in": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Contracts of the entries' tasks. Tokens need project:read.")
     def contracts(
         self,
+        info: Info,
         queryset: models.QuerySet,
         value: list[strawberry.ID],
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
         return queryset, models.Q(**{f"{prefix}task__contract__in": value})
 
-    @strawberry_django.filter_field
+    @strawberry_django.filter_field(description="Tasks of the entries. Tokens need project:read.")
     def tasks(
         self,
+        info: Info,
         queryset: models.QuerySet,
         value: list[strawberry.ID],
         prefix: str,
     ) -> tuple[models.QuerySet, models.Q]:
+        check_token_scopes(info, ApiTokenScope.PROJECT_READ)
         return queryset, models.Q(**{f"{prefix}task__in": value})
 
     @strawberry_django.filter_field(description="Departments of the entries' users. Tokens need user:read.")

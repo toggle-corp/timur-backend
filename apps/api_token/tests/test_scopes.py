@@ -12,6 +12,7 @@ from apps.project.factories import ClientFactory, ContractorFactory, ProjectFact
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import TimeEntry
 from apps.user.factories import UserFactory
+from apps.user.models import User
 from main.tests import TestCase
 
 S = ApiTokenScope
@@ -419,6 +420,7 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
     def setUp(self):
         super().setUp()
         self.user.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+        User.objects.filter(pk=self.user.pk).update(department=User.Department.DEVELOPMENT)
 
     def _query(self, scopes: list[ApiTokenScope], group_by: list[str], filters: dict | None = None) -> dict:
         return self.token_query(self.QUERY, scopes, variables={"groupBy": group_by, "filters": filters})
@@ -450,23 +452,37 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
             content = self._query([S.TIME_ENTRY_READ, scope], ["USER", group_by])
             assert "errors" not in content, (group_by, content)
 
-    def test_filters_on_other_resources_need_their_scope(self):
-        client_id = self.gID(self.task.contract.project.project_client_id)
-        for filters, scope in (
+    TIME_ENTRIES = "query ($filters: TimeEntryFilter) { private { timeEntries(filters: $filters) { count } } }"
+
+    def _other_resource_filters(self) -> list[tuple[dict, ApiTokenScope]]:
+        contract = self.task.contract
+        project = contract.project
+        return [
             ({"departments": ["DEVELOPMENT"]}, S.USER_READ),
-            ({"clients": [client_id]}, S.PROJECT_READ),
-        ):
+            ({"clients": [self.gID(project.project_client_id)]}, S.PROJECT_READ),
+            ({"project": self.gID(project.pk)}, S.PROJECT_READ),
+            ({"projects": [self.gID(project.pk)]}, S.PROJECT_READ),
+            ({"contract": self.gID(contract.pk)}, S.PROJECT_READ),
+            ({"contracts": [self.gID(contract.pk)]}, S.PROJECT_READ),
+            ({"tasks": [self.gID(self.task.pk)]}, S.PROJECT_READ),
+        ]
+
+    def test_filters_on_other_resources_need_their_scope(self):
+        for filters, scope in self._other_resource_filters():
             content = self._query([S.TIME_ENTRY_READ], ["USER"], filters)
             assert self.error_messages(content) == {f"missing scope: {scope.value}"}, filters
+            assert content["data"] is None
             content = self._query([S.TIME_ENTRY_READ, scope], ["USER"], filters)
             assert "errors" not in content, (filters, content)
-        # Also on timeEntries
-        content = self.token_query(
-            "query ($filters: TimeEntryFilter) { private { timeEntries(filters: $filters) { count } } }",
-            [S.TIME_ENTRY_READ],
-            variables={"filters": {"departments": ["DEVELOPMENT"]}},
-        )
-        assert self.error_messages(content) == {"missing scope: user:read"}
+            assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1, filters
+
+    def test_filters_on_other_resources_need_their_scope_on_time_entries(self):
+        for filters, scope in self._other_resource_filters():
+            content = self.token_query(self.TIME_ENTRIES, [S.TIME_ENTRY_READ], variables={"filters": filters})
+            assert self.error_messages(content) == {f"missing scope: {scope.value}"}, filters
+            content = self.token_query(self.TIME_ENTRIES, [S.TIME_ENTRY_READ, scope], variables={"filters": filters})
+            assert "errors" not in content, (filters, content)
+            assert content["data"]["private"]["timeEntries"]["count"] == 1, filters
 
     def test_keys_and_objects_of_other_resources_need_their_scope(self):
         for field, scope in (
@@ -492,6 +508,11 @@ class TestTimeEntryAggregatesScope(ScopeTestCase):
         self.force_login(self.user)
         content = self.query_check(self.QUERY, variables={"groupBy": ["USER", "PROJECT", "DEPARTMENT", "CLIENT"]})
         assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1
+        for filters, _ in self._other_resource_filters():
+            content = self.query_check(self.QUERY, variables={"groupBy": ["USER"], "filters": filters})
+            assert content["data"]["private"]["timeEntryAggregates"]["totalRows"] == 1, filters
+            content = self.query_check(self.TIME_ENTRIES, variables={"filters": filters})
+            assert content["data"]["private"]["timeEntries"]["count"] == 1, filters
 
 
 class TestUserAvailabilitiesScope(ScopeTestCase):
