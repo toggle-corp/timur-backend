@@ -29,7 +29,7 @@ app:
         cpu: "2"
         memory: 0.5Gi
       limits:
-        memory: 1Gi
+        memory: 2Gi
 
   worker:
     enabled: true
