@@ -518,6 +518,9 @@ CACHES = {
         "LOCATION": DJANGO_CACHE_REDIS_URL,
         "OPTIONS": {
             "CLIENT_CLASS": "django_redis.client.DefaultClient",
+            # Seconds. A Redis that is down or hangs fails the cache call instead of blocking the request
+            "SOCKET_CONNECT_TIMEOUT": 5,
+            "SOCKET_TIMEOUT": 5,
         },
         "KEY_PREFIX": "dj_cache-",
     },
