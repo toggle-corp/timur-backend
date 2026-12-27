@@ -140,6 +140,25 @@ class TestEntryBulkMutation(TestCase):
             ignore_keys=["id", "task"],
         )
 
+    def test_bulk_time_entry_start_time_offset_dropped(self):
+        self.force_login(self.user)
+        data = {
+            "items": [
+                dict(
+                    task=self.gID(self.active_tasks[0].pk),
+                    date="2021-01-01",
+                    status=self.genum(TimeEntry.Status.DOING),
+                    startTime="09:30:00+05:45",
+                    clientId="client-id-offset",
+                ),
+            ],
+        }
+        content = self._query(data)
+        resp_data = content["data"]["private"]["bulkTimeEntry"]
+        assert resp_data["errors"] == []
+        assert [item["startTime"] for item in resp_data["results"]] == ["09:30:00"]
+        assert str(TimeEntry.objects.get(client_id="client-id-offset").start_time) == "09:30:00"
+
     def test_bulk_time_entry_update(self):
         # With authentication -----
         self.force_login(self.user)

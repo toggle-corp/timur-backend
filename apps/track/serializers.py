@@ -1,3 +1,4 @@
+import datetime
 import re
 import typing
 
@@ -102,6 +103,14 @@ class TimeEntrySerializer(TempClientIdMixin, serializers.ModelSerializer):
             "start_time",
             "client_id",
         )
+
+    def validate_start_time(self, start_time: datetime.time | None) -> datetime.time | None:
+        """
+        The column has no time zone and keeps the time as sent, so an offset is dropped
+        """
+        if start_time is None:
+            return None
+        return start_time.replace(tzinfo=None)
 
     # TODO: Lock changes per project
     @typing.override
