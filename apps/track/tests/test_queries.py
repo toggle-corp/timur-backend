@@ -489,6 +489,72 @@ class TestTimeEntriesPageSize(TestCase):
         assert (page["count"], page["limit"], len(page["items"])) == (101, 100, 100)
 
 
+class TestTimeEntriesPagingInNonUniqueOrder(TestCase):
+    """
+    Paging `timeEntries` in an order with ties (many entries per date) returns every entry exactly once.
+    """
+
+    TIME_ENTRIES = """
+        query ($order: TimeEntryOrder, $pagination: OffsetPaginationInput) {
+          private {
+            timeEntries(order: $order, pagination: $pagination) {
+              count
+              items {
+                id
+                date
+              }
+            }
+          }
+        }
+    """
+
+    @classmethod
+    @typing.override
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.manager = UserFactory.create()
+        cls.manager.user_permissions.add(Permission.objects.get(codename="manage_all_time_entries"))
+        ur_kwargs = dict(created_by=cls.manager, modified_by=cls.manager)
+        project = ProjectFactory.create(
+            project_client=ClientFactory.create(**ur_kwargs),
+            contractor=ContractorFactory.create(**ur_kwargs),
+            **ur_kwargs,
+        )
+        task = TaskFactory.create(contract=ContractFactory.create(project=project, **ur_kwargs), **ur_kwargs)
+        cls.time_entries = TimeEntry.objects.bulk_create(
+            TimeEntry(
+                user=cls.manager,
+                task=task,
+                date=f"2024-01-{10 + index % 3}",
+                type=TimeEntry.Type.DEVELOPMENT,
+                status=TimeEntry.Status.TODO,
+                client_id=f"client-id-{index}",
+                duration=30,
+            )
+            for index in range(600)
+        )
+
+    def test_every_entry_once_across_pages(self):
+        self.force_login(self.manager)
+        limit = 25
+        for order in ({"date": "ASC"}, {"date": "DESC"}):
+            ids, dates = [], []
+            offset, count = 0, None
+            while count is None or offset < count:
+                content = self.query_check(
+                    self.TIME_ENTRIES,
+                    variables={"order": order, "pagination": {"offset": offset, "limit": limit}},
+                )
+                page = content["data"]["private"]["timeEntries"]
+                count = page["count"]
+                ids.extend(item["id"] for item in page["items"])
+                dates.extend(item["date"] for item in page["items"])
+                offset += limit
+            assert count == len(ids) == len(self.time_entries), order
+            assert set(ids) == {self.gID(entry.pk) for entry in self.time_entries}, order
+            assert dates == sorted(dates, reverse=order["date"] == "DESC"), order
+
+
 class TestDailySummaryQuery(TestCase):
     DAILY_SUMMARY = """
         query ($dateGte: Date!, $dateLte: Date!) {

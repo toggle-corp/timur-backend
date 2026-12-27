@@ -8,6 +8,7 @@ from typing import Any, Generic, TypeVar
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import models  # noqa: TC002
+from django.db.models import F, OrderBy
 from strawberry_django.fields.field import StrawberryDjangoField
 from strawberry_django.filters import apply as apply_filters
 from strawberry_django.ordering import apply as apply_orders
@@ -47,6 +48,30 @@ def apply_pagination(pagination, queryset):
     start = pagination.offset
     stop = start + pagination.limit
     return queryset[start:stop]
+
+
+def _orders_by_pk(model: type[models.Model], order_field: Any) -> bool:
+    if isinstance(order_field, OrderBy):
+        order_field = order_field.expression
+    if isinstance(order_field, F):
+        order_field = order_field.name
+    if not isinstance(order_field, str):
+        return False
+    pk = model._meta.pk
+    return order_field.removeprefix("-") in {"pk", pk.name, pk.attname} if pk else False
+
+
+def order_by_pk_last(queryset: models.QuerySet) -> models.QuerySet:
+    """
+    `queryset` in its order with the primary key as the last tiebreaker, so offset pages neither skip nor repeat rows.
+    Newest first (`-pk`) when no order is given
+    """
+    order_by = queryset.query.order_by
+    if not order_by:
+        return queryset.order_by("-pk")
+    if any(_orders_by_pk(queryset.model, order_field) for order_field in order_by):
+        return queryset
+    return queryset.order_by(*order_by, "pk")
 
 
 class CountBeforePaginationMonkeyPatch(StrawberryDjangoPagination):
@@ -164,10 +189,7 @@ class StrawberryDjangoCountList(StrawberryDjangoField):
 
         queryset = apply_filters(filters, queryset, info, pk)
 
-        queryset = apply_orders(order, queryset, info=info)
-        # Add a default order_by id if there is none defined/used
-        if not queryset.query.order_by:
-            queryset = queryset.order_by("-pk")
+        queryset = order_by_pk_last(apply_orders(order, queryset, info=info))
 
         _current_queryset = queryset._chain()  # type: ignore[reportGeneralTypeIssues]
 
@@ -201,9 +223,7 @@ def get_count_list(
     build the queryset themselves
     """
     queryset = apply_filters(filters, queryset, info, None)
-    queryset = apply_orders(order, queryset, info=info)
-    if not queryset.query.order_by:
-        queryset = queryset.order_by("-pk")
+    queryset = order_by_pk_last(apply_orders(order, queryset, info=info))
     count_queryset = queryset._chain()  # type: ignore[reportGeneralTypeIssues]
 
     @sync_to_async
