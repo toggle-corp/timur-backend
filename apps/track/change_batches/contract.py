@@ -7,6 +7,7 @@ of deadline batches.
 """
 
 import collections
+import datetime
 import typing
 
 from django.db import models
@@ -24,9 +25,32 @@ from apps.track.serializers import (
 from apps.user.models import User
 
 from .archivable import ArchivableChangeHandler
-from .base import NON_FIELD, Action, BatchApplyFailedError, BatchError, BuiltItem, FollowOnItem, ItemInput, register
+from .base import (
+    NON_FIELD,
+    Action,
+    BatchApplyFailedError,
+    BatchError,
+    BuiltItem,
+    FollowOnItem,
+    ItemInput,
+    RestoreSources,
+    register,
+)
 from .deadline import deadline_handler
 from .dependents import Dependents, merge_dependents
+
+# Fields that a batch item can't set and a restore keeps as they are: snapshot key -> model field
+RESTORE_FIELDS = {
+    "slug": "slug",
+    "contractedHours": "contracted_hours",
+    "scope": "scope",
+    "outOfScope": "out_of_scope",
+    "definitionOfDone": "definition_of_done",
+    "clientExpectations": "client_expectations",
+    "notes": "notes",
+}
+RESTORE_ENUM_FIELDS = {"kind": Contract.Kind, "status": Contract.Status}
+RESTORE_DATE_FIELDS = {"startDate": "start_date", "endDate": "end_date"}
 
 
 def _deadlines_label(count: int) -> str:
@@ -66,6 +90,50 @@ class ContractChangeHandler(ArchivableChangeHandler):
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
+
+    @typing.override
+    def restore_snapshot(self, instance: Contract) -> dict:
+        values = super().restore_snapshot(instance)
+        values.update({key: getattr(instance, field) for key, field in RESTORE_FIELDS.items()})
+        for field, enum in RESTORE_ENUM_FIELDS.items():
+            value = getattr(instance, field)
+            values[field] = enum(value).name if value is not None else None
+        for key, field in RESTORE_DATE_FIELDS.items():
+            value = getattr(instance, field)
+            values[key] = value.isoformat() if value is not None else None
+        return values
+
+    @typing.override
+    def prepare_restore(self, item: ItemInput, instance: Contract, values: dict, sources: RestoreSources, actor: User):
+        """
+        Delete items stored before these fields were kept lack them, and the restored contract gets the defaults
+        """
+        super().prepare_restore(item, instance, values, sources, actor)
+        for key, field in RESTORE_FIELDS.items():
+            if key in values:
+                setattr(instance, field, values[key])
+        for field, enum in RESTORE_ENUM_FIELDS.items():
+            if values.get(field) is not None:
+                setattr(instance, field, enum[values[field]])
+        for key, field in RESTORE_DATE_FIELDS.items():
+            if values.get(key) is not None:
+                setattr(instance, field, datetime.date.fromisoformat(values[key]))
+
+    @typing.override
+    def check(self, item: ItemInput, instance: Contract, before: dict | None) -> list[BatchError]:
+        """
+        A restore, and a move to another project, needs a slug that no other contract of the project has
+        """
+        errors = super().check(item, instance, before)
+        new_project = before is None or before["project"] != str(instance.project_id)
+        if (
+            not errors
+            and new_project
+            and instance.slug
+            and Contract.objects.filter(project=instance.project_id, slug=instance.slug).exclude(pk=instance.pk).exists()
+        ):
+            errors = [BatchError(item.index, "slug", ["Another contract of the project has this slug."])]
+        return errors
 
     @typing.override
     def dependents(self, target_ids: list[int]) -> dict[int, list[Dependents]]:

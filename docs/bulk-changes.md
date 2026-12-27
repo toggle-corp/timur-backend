@@ -8,7 +8,7 @@ A batch holds one kind of record:
 |---|---|---|
 | `TIME_ENTRY` | `create`, `update`, `delete`, `restore` the time entries of any user | nothing |
 | `TASK` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | time entries |
-| `CONTRACT` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | tasks (archived ones included), deadlines, time entries |
+| `CONTRACT` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | tasks (archived ones included), deadlines, time entries, hour changes |
 | `DEADLINE` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | nothing |
 | `EVENT` | `create`, `update`, `delete`, `restore` events and holidays | nothing |
 | `QUOTE` | `create`, `update`, `delete`, `restore` stand-up quotes | stand-ups that use the quote |
@@ -426,6 +426,7 @@ A `restore` item re-creates a record that a delete item of an applied batch remo
 - The restore item has `targetId` set to the restored id, `restoresItemId` set to the delete item, and `after` set to the restored values. The delete item then shows the restore item as `restoredByItemId`.
 - A creator who no longer exists is replaced by the user who applies the batch.
 - Deletes applied before restores existed stored fewer values. Restoring one of them sets `createdBy` to the user who plans the restore, `createdAt` to the planning time, and a new `clientId` when the delete item has none. The restore item's `after` shows these values, and apply uses them.
+- Contracts also keep their slug, kind, status, dates, contracted hours and context text, and tasks their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`; the same goes for moving a contract to another project). A task comes back without its repository when that was deleted, or is not of the contract's project.
 - Events and deadlines come back without their Google Calendar event id: the sync inserts their event again, and gets the deleted event back when it had the row's own event id (see [Google Calendar](#google-calendar)).
 
 To list the deletes that can still be restored:
@@ -508,7 +509,7 @@ Quote:
 
 `archive` and `unarchive` items change only `isArchived`. `userId` is the owner of the time entry, and `null` for other kinds.
 
-The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, and `lastViewed` for quotes. Apply stores them as they are at apply time. The check for changes since planning ignores them, so a Google Calendar sync between plan and apply doesn't fail the batch.
+The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, `lastViewed` for quotes, the fields of contracts and tasks that items can't set (such as `slug`, `status`, `scope` and `repository`). They are in the audit record, so `change_audit:read` shows the context text of deleted contracts without `context:read`. Apply stores them as they are at apply time. The check for changes since planning ignores them all, so a Google Calendar sync between plan and apply doesn't fail the batch.
 
 Check the diff before applying. Discard the batch if it is wrong and plan a new one.
 

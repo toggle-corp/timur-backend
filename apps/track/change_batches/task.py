@@ -5,12 +5,14 @@ Bulk changes to tasks, for users who can manage tasks.
 import typing
 
 from apps.api_token.scopes import ApiTokenScope
+from apps.project.models import ProjectRepository
 from apps.track.models import MANAGE_TASKS_PERM, ChangeBatch, Task
 from apps.track.permissions import TASK_PERMISSION_MESSAGE
 from apps.track.serializers import TaskBatchCreateSerializer, TaskBatchRestoreSerializer, TaskBatchUpdateSerializer
+from apps.user.models import User
 
 from .archivable import ArchivableChangeHandler
-from .base import register
+from .base import ItemInput, RestoreSources, register
 
 
 class TaskChangeHandler(ArchivableChangeHandler):
@@ -44,6 +46,23 @@ class TaskChangeHandler(ArchivableChangeHandler):
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
+
+    @typing.override
+    def restore_snapshot(self, instance: Task) -> dict:
+        repository = str(instance.repository_id) if instance.repository_id is not None else None
+        return {**super().restore_snapshot(instance), "repository": repository}
+
+    @typing.override
+    def prepare_restore(self, item: ItemInput, instance: Task, values: dict, sources: RestoreSources, actor: User):
+        """
+        The task comes back without its repository when that was deleted, or is not of the contract's project
+        """
+        super().prepare_restore(item, instance, values, sources, actor)
+        if values.get("repository") is not None:
+            instance.repository = ProjectRepository.objects.filter(
+                pk=int(values["repository"]),
+                project=instance.contract.project_id,
+            ).first()
 
 
 task_handler = register(TaskChangeHandler())

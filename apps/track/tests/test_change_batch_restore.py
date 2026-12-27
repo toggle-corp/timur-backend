@@ -1,4 +1,5 @@
 import datetime
+import re
 import typing
 from unittest import mock
 
@@ -6,7 +7,7 @@ from django.db import connection
 from django.utils import timezone
 from ulid import ULID
 
-from apps.project.models import Deadline, Project
+from apps.project.models import Deadline, Project, ProjectRepository
 from apps.track.change_batches.contract import contract_handler
 from apps.track.change_batches.task import task_handler
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -99,6 +100,7 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
             **task_handler.snapshot(self.task_2),
             "createdBy": str(self.owner.pk),
             "createdAt": self.task_2.created_at.isoformat(),
+            "repository": None,
         }
 
     def test_dependents_checked_again_on_apply(self):
@@ -129,6 +131,7 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
             **task_handler.snapshot(task),
             "createdBy": str(self.owner.pk),
             "createdAt": created_at.isoformat(),
+            "repository": None,
         }
         assert response["result"]["items"] == [
             {
@@ -417,11 +420,7 @@ class TestContractDeleteAndRestore(RestoreTestCase):
             self.plan_contract([{"delete": self.target(free)}, {"delete": self.target(self.archived_contract)}]),
         )
         assert not Contract.objects.filter(pk__in=(free.pk, self.archived_contract.pk)).exists()
-        assert self.delete_item(batch).before == {
-            **contract_handler.snapshot(free),
-            "createdBy": str(self.owner.pk),
-            "createdAt": free.created_at.isoformat(),
-        }
+        assert self.delete_item(batch).before == contract_handler.full_snapshot(free)
 
     def test_round_trip_of_out_of_bounds_total_estimated_hours(self):
         Contract.objects.filter(pk=self.archived_contract.pk).update(total_estimated_hours=1e23)
@@ -454,3 +453,86 @@ class TestContractDeleteAndRestore(RestoreTestCase):
         assert self.errors(self.plan_contract([self.restore(delete_item)])) == [
             (0, "itemId", ["Delete item not found."]),
         ]
+
+
+class TestRestoreKeepsEveryField(RestoreTestCase):
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.force_login(self.superuser)
+
+    def full_contract(self, **kwargs) -> Contract:
+        values = {
+            "slug": "app2026",
+            "kind": Contract.Kind.FIXED_PRICE,
+            "status": Contract.Status.ACTIVE,
+            "start_date": datetime.date(2026, 1, 1),
+            "end_date": datetime.date(2026, 12, 31),
+            "contracted_hours": 120.5,
+            "scope": "Booking app",
+            "out_of_scope": "Payments",
+            "definition_of_done": "Live",
+            "client_expectations": "Weekly calls",
+            "notes": "Renewed yearly",
+        }
+        return ContractFactory.create(project=self.project, **self.ur_kwargs, **values, **kwargs)
+
+    @staticmethod
+    def values(instance) -> dict:
+        return {
+            field.attname: getattr(instance, field.attname)
+            for field in instance._meta.concrete_fields
+            if field.name not in ("modified_at", "modified_by")
+        }
+
+    def test_delete_items_hold_every_field(self):
+        for handler, instance in ((contract_handler, self.contract), (task_handler, self.task)):
+            stored = {re.sub(r"([A-Z])", r"_\1", key).lower() for key in handler.full_snapshot(instance)}
+            fields = {field.name for field in instance._meta.concrete_fields}
+            assert fields - stored == {"id", "modified_at", "modified_by"}, instance
+
+    def test_contract(self):
+        for contract in (self.full_contract(), ContractFactory.create(project=self.project, **self.ur_kwargs)):
+            contract.refresh_from_db()
+            delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(contract)}])))
+            self.applied(self.plan_contract([self.restore(delete_item)]))
+            assert self.values(Contract.objects.get(pk=contract.pk)) == self.values(contract)
+
+    def test_contract_whose_slug_is_used_again(self):
+        contract = self.full_contract()
+        delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(contract)}])))
+        batch = self.planned(self.plan_contract([self.restore(delete_item)]))
+        ContractFactory.create(project=self.project, slug=contract.slug, **self.ur_kwargs)
+        message = ["Another contract of the project has this slug."]
+        assert self.errors(self.plan_contract([self.restore(delete_item)])) == [(0, "slug", message)]
+        assert self.apply(batch.pk)["errors"] == [{"index": 0, "field": "slug", "messages": message}]
+
+    def test_contract_deleted_before_the_fields_were_kept(self):
+        contract = self.full_contract()
+        delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(contract)}])))
+        delete_item.before = {
+            **contract_handler.snapshot(contract),
+            "createdBy": str(self.owner.pk),
+            "createdAt": contract.created_at.isoformat(),
+        }
+        delete_item.save()
+        self.applied(self.plan_contract([self.restore(delete_item)]))
+        restored = Contract.objects.get(pk=contract.pk)
+        assert (restored.name, restored.slug, restored.status, restored.scope) == (contract.name, None, None, "")
+
+    def test_task_repository(self):
+        repository = ProjectRepository.objects.create(
+            project=self.project,
+            url="https://github.com/org/api",
+            **self.ur_kwargs,
+        )
+        self.task_2.repository = repository
+        self.task_2.save()
+        delete_item = self.delete_item(self.applied(self.plan_task([{"delete": self.target(self.task_2)}])))
+        self.applied(self.plan_task([self.restore(delete_item)]))
+        assert Task.objects.get(pk=self.task_2.pk).repository == repository
+
+        delete_item = self.delete_item(self.applied(self.plan_task([{"delete": self.target(self.task_2)}])))
+        repository.delete()
+        self.applied(self.plan_task([self.restore(delete_item)]))
+        assert Task.objects.get(pk=self.task_2.pk).repository is None
