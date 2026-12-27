@@ -20,7 +20,7 @@ Code: `apps/track/aggregates.py` (`timeEntryAggregates`), `user_availabilities` 
   | Needs | Fields and arguments |
   |---|---|
   | `user:read` | `groupBy: DEPARTMENT`, filter `departments`, row fields `department` and `user`, `userAvailabilities.user` |
-  | `project:read` | `groupBy: PROJECT`, `CONTRACT` or `CLIENT`, filter `clients`, row fields `projectId`, `contractId`, `clientId`, `project`, `contract`, `task` and `client` |
+  | `project:read` | `groupBy: PROJECT`, `CONTRACT` or `CLIENT`, filters `projects`, `contracts`, `tasks`, `project`, `contract`, `task` and `clients`, row fields `projectId`, `contractId`, `clientId`, `project`, `contract`, `task` and `client` |
 
   `userId`, `taskId` and grouping by `USER` or `TASK` need no extra scope, as on `timeEntries`.
 - Without either permission both fields return the GraphQL error "Only users who can view or manage all time entries can access this". A missing scope returns `missing scope: <scope>`.
@@ -72,7 +72,7 @@ query HoursPerUserPerMonth($filters: TimeEntryFilter) {
 | `filters` | `TimeEntryFilter`, as on `timeEntries` (below). Combined with the date range |
 | `having` | `totalMinutesGt`, `totalMinutesLt`, `entryCountGt`: leaves out groups that fail any |
 | `order` | List of `{field, direction}`. `field`: `KEYS` (the group keys in `groupBy` order) or a metric (`ENTRY_COUNT`, `TOTAL_MINUTES`, `ADJUSTED_MINUTES`, `BILLABLE_MINUTES`, `USER_COUNT`, `PROJECT_COUNT`, `DAY_COUNT`). `direction`: `ASC` (default), `DESC`, or a `_NULLS_FIRST` / `_NULLS_LAST` variant |
-| `pagination` | `{offset, limit}`. `limit` defaults to 1000 and is capped at 5000 |
+| `pagination` | `{offset, limit}`. `limit` defaults to 1000 (also for `-1`) and is capped at 5000. `limit: 0` returns no rows, only `totalRows` and `totals`. `offset` and `limit` can't be negative |
 
 Rows are always ordered by the group keys ascending after the requested order, so pages are stable. Read every page by raising `offset` until it reaches `totalRows`.
 
@@ -133,6 +133,8 @@ Key fields of dimensions not in `groupBy` are `null`. Object fields (`user`, `pr
 | `Date range can be at most 731 days.` | `{"code": "limit_exceeded", "limit": "date_range"}` | `dateGte..dateLte` longer than 731 days |
 | `groupBy can have at most 4 dimensions.` | `{"code": "limit_exceeded", "limit": "group_by"}` | More than 4 dimensions |
 | `groupBy can't repeat a dimension.` | `{"code": "limit_exceeded", "limit": "group_by"}` | A dimension listed twice |
+| `Pagination offset can't be negative.` | `{"code": "invalid_argument", "argument": "pagination.offset"}` | `offset` below 0 |
+| `Pagination limit can't be negative.` | `{"code": "invalid_argument", "argument": "pagination.limit"}` | `limit` below -1 |
 
 ## Time entry filters
 
@@ -142,7 +144,8 @@ Key fields of dimensions not in `groupBy` are `null`. Object fields (`user`, `pr
 |---|---|
 | `users` | User ids |
 | `departments` | `UserDepartmentTypeEnum` values of the owners. Tokens need `user:read` |
-| `projects`, `contracts`, `tasks` | Project, contract or task ids |
+| `projects`, `contracts`, `tasks` | Project, contract or task ids. Tokens need `project:read` |
+| `project`, `contract`, `task` | One project, contract or task id (`task: {pk}`). Tokens need `project:read` |
 | `clients` | Client ids of the projects. Tokens need `project:read` |
 | `date` | `{exact}`, `{gte, lte}`, `{range: {start, end}}` (inclusive) or `{inList}` |
 | `weekdays` | ISO weekdays of the dates: 1 (Monday) to 7 (Sunday) |

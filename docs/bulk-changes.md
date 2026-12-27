@@ -108,13 +108,13 @@ Filters (all optional, combined with AND):
 | Filter | Value |
 |---|---|
 | `users` | User ids |
-| `projects`, `contracts`, `tasks` | Project, contract or task ids |
+| `projects`, `contracts`, `tasks` | Project, contract or task ids. Tokens need `project:read` |
 | `date` | `{exact}`, `{gte, lte}` or `{range: {start, end}}` (inclusive) |
 | `types`, `statuses` | `TimeEntryTypeEnum` / `TimeEntryStatusEnum` values |
 
 More filters (`departments`, `clients`, `weekdays`, `isBillable`, `duration`, `description`) are listed in [time-entry-analytics.md](time-entry-analytics.md#time-entry-filters). For sums (hours per user, project or month) use `timeEntryAggregates` from the same document instead of reading every entry.
 
-A page holds at most 1000 entries (50 without `pagination`); a larger `limit` returns 1000, and the response's `limit` is the page size used. `count` is the number of entries that match the filters, across all pages. Entries are newest first by default. Entries that tie in the given order (such as `order: {date: ASC}`) are ordered by id ascending, so pages neither skip nor repeat entries; `order: {id: ASC}` also keeps the pages stable while entries are added. Read every page by raising `offset` until it reaches `count`:
+A page holds at most 1000 entries (50 without `pagination` or with `limit: -1`); a larger `limit` returns 1000, and the response's `limit` is the page size used. `limit: 0` returns no items, only `count`. A negative `offset` or a `limit` below -1 returns the GraphQL error `Pagination offset can't be negative.` / `Pagination limit can't be negative.` (`extensions = {"code": "invalid_argument", "argument": "pagination.offset" | "pagination.limit"}`). `count` is the number of entries that match the filters, across all pages. Entries are newest first by default. Entries that tie in the given order (such as `order: {date: ASC}`) are ordered by id ascending, so pages neither skip nor repeat entries; `order: {id: ASC}` also keeps the pages stable while entries are added. Read every page by raising `offset` until it reaches `count`:
 
 ```python
 def read_all(post, filters: dict) -> list[dict]:
@@ -178,6 +178,8 @@ Every plan mutation takes the same envelope:
 - `reason` is required. `clientLabel` is optional free text (at most 255 characters) that names the script or tool.
 - `items`: at most 1000. Each item sets exactly one action key. Items are numbered from 0 in the order sent (`index`). Follow-on items don't count toward the 1000 and are numbered after the items sent.
 - A record can appear in only one item of a batch, apart from creates.
+- Ids (`id`, `itemId` and related records such as `task` or `contract`) are ASCII digits only. With a sign, spaces, `_` or other Unicode digits, an `id` or `itemId` is not found, and a related record's id returns `Incorrect type. Expected pk value, received str.`
+- Text (`reason`, `clientLabel`, `clientId`, names, descriptions) can't hold NUL characters or unpaired surrogates (`\u0000`, a lone `\ud83d`): the field returns an error.
 - Send the items as variables, not inline in the query: documents over 500 tokens are rejected.
 
 If any item fails, nothing is stored: `ok` is `false`, `result` is `null`, and `errors` lists every problem. If every item passes, a `PLANNED` batch is stored and returned. Planning writes no record.
@@ -223,7 +225,7 @@ mutation PlanTimeEntryBatch($data: TimeEntryBatchPlanInput!) {
 }
 ```
 
-- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes) and `startTime` are optional.
+- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes) and `startTime` are optional. `startTime` is stored without a time zone: an offset (`10:00:00+05:45`) is dropped, and the item's `after` holds `10:00:00`.
 - `update`: the entry `id` plus the fields to change. Fields left out keep their value. `null` clears `type`, `duration` or `startTime`, and sets `description` to an empty string. The owner (`user`) and `clientId` can't change. To move an entry to another user, delete it and create a new one.
 - `delete`: the entry `id`.
 - `restore`: the `itemId` of a delete item (see [Restore](#restore)).
@@ -258,7 +260,7 @@ mutation PlanTaskBatch($data: TaskBatchPlanInput!) {
 }
 ```
 
-- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional.
+- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional, between 0 and 1000000.
 - `update`: the task `id` plus the fields to change: `name`, `contract` (moves the task to another contract) and `estimatedHours` (`null` clears it). `clientId` can't change.
 - `delete`, `archive` and `unarchive`: the task `id`.
 - `restore`: the `itemId` of a delete item.
@@ -287,7 +289,7 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
 }
 ```
 
-- `create`: `name`, `project` and `clientId` are required. `description` and `totalEstimatedHours` are optional.
+- `create`: `name`, `project` and `clientId` are required. `description` and `totalEstimatedHours` are optional. `totalEstimatedHours` is between 0 and 1000000.
 - `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines), `description` and `totalEstimatedHours` (`null` clears it). `clientId` can't change.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
@@ -633,7 +635,9 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Must be a ULID.` | Invalid or lowercase `clientId` on create |
 | `The user already has a time entry with this client id.` | Time entries: `clientId` used by the user, or twice for one user in the batch |
 | `A task with this client id already exists.` (or `contract`) | `clientId` used by another task (contract), or twice in the batch |
-| `Time entry not found.` (or `Task`, `Contract`) | Unknown id |
+| `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
+| `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
+| `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |
 | `The task is not archived.` (or `contract`) | `unarchive` on an active record |
