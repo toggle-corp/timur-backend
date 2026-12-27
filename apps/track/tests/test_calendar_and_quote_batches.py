@@ -5,6 +5,10 @@ import hashlib
 import io
 import itertools
 import re
+import signal
+import socket
+import threading
+import time
 import types
 import typing
 import urllib.parse
@@ -12,6 +16,7 @@ from unittest import mock
 
 import httplib2
 import pytest
+from celery.app.task import Task as CeleryTask
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.models import Permission
@@ -19,6 +24,7 @@ from django.core.management import call_command
 from django.db import DEFAULT_DB_ALIAS, connection, connections
 from django.test import RequestFactory, override_settings
 from django.test.utils import CaptureQueriesContext
+from google.auth.exceptions import RefreshError as GoogleRefreshError
 from googleapiclient.errors import HttpError as GoogleHttpError
 
 from apps.api_token.scopes import ApiTokenScope
@@ -290,6 +296,9 @@ class FakeGoogleCalendarEvents:
         self.random_ids = itertools.count(1)
         self.lose_next_answer = False
         self.on_insert: typing.Callable[[dict], object] | None = None
+        # Runs before Google applies an update, e.g. while the update is on its way
+        self.on_update: typing.Callable[[str], object] | None = None
+        self.delete_errors: list[Exception] = []
 
     def live(self) -> dict[str, dict]:
         return {event_id: event for event_id, event in self.stored.items() if event["status"] == "confirmed"}
@@ -319,6 +328,8 @@ class FakeGoogleCalendarEvents:
 
     def update(self, *, calendarId: str, eventId: str, body: dict) -> FakeGoogleRequest:  # noqa: N803
         def run() -> dict:
+            if self.on_update:
+                self.on_update(eventId)
             stored = self._stored(eventId)
             self.stored[eventId] = {**body, "id": eventId, "status": body.get("status", stored["status"])}
             self.stored[eventId]["htmlLink"] = f"link-{eventId}"
@@ -328,6 +339,8 @@ class FakeGoogleCalendarEvents:
 
     def delete(self, *, calendarId: str, eventId: str) -> FakeGoogleRequest:  # noqa: N803
         def run() -> None:
+            if self.delete_errors:
+                raise self.delete_errors.pop(0)
             stored = self._stored(eventId)
             if stored["status"] == "cancelled":
                 raise google_error(410)
@@ -338,6 +351,57 @@ class FakeGoogleCalendarEvents:
 
 def google_error(status: int) -> GoogleHttpError:
     return GoogleHttpError(httplib2.Response({"status": status}), b"")
+
+
+class QueuedTasks:
+    """
+    The Celery tasks queued while `record` replaces `Task.apply_async`: (task name, args, kwargs, countdown)
+    """
+
+    def __init__(self):
+        self.queued: list[tuple[str, tuple, dict, int | None]] = []
+        self.ran: list[tuple[str, tuple, dict, int | None]] = []
+
+    def record(self, task, args=None, kwargs=None, *_, countdown=None, **_options):
+        self.queued.append((task.name, tuple(args or ()), dict(kwargs or {}), countdown))
+
+    def run_all(self, limit: int = 20, *, deletes_last: bool = False):
+        """
+        Run the queued tasks in order, with the tasks that they queue. `deletes_last` runs the delete tasks after the
+        others, like a delete retried after a backoff
+        """
+        for _ in range(limit):
+            if not self.queued:
+                return
+            index = 0
+            if deletes_last:
+                index = next((i for i, task in enumerate(self.queued) if "delete" not in task[0]), 0)
+            task = self.queued.pop(index)
+            self.ran.append(task)
+            name, args, kwargs, _countdown = task
+            celery_app.tasks[name](*args, **kwargs)
+        raise AssertionError(f"Still queued after {limit} tasks: {self.queued}")
+
+
+@contextlib.contextmanager
+def queued_tasks() -> typing.Iterator[QueuedTasks]:
+    tasks = QueuedTasks()
+    with mock.patch.object(CeleryTask, "apply_async", autospec=True, side_effect=tasks.record):
+        yield tasks
+
+
+class StuckError(BaseException):
+    """
+    Stops a test that waits too long. A `BaseException`, so the code under test doesn't catch it
+    """
+
+
+SYNC_TASK = "apps.common.tasks.sync_change_batch_with_google_calendar"
+DELETE_TASK = "apps.common.tasks.delete_google_calendar_events"
+
+
+def sync_retry(*pks: int, attempt: int = 2) -> tuple:
+    return (SYNC_TASK, ("project.Deadline", list(pks)), {"attempt": attempt}, common_tasks.CHANGE_BATCH_SYNC_RETRY_DELAY)
 
 
 class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
@@ -370,26 +434,40 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         with (
             mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar,
             mock.patch.object(Deadline, "delete", side_effect=AssertionError("Deadline.delete calls Google")),
-            mock.patch.object(common_tasks.sync_change_batch_with_google_calendar, "delay") as delay,
-            mock.patch.object(common_tasks.delete_change_batch_google_calendar_event, "delay") as delete_delay,
+            queued_tasks() as tasks,
         ):
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 self.apply_ok(batch)
             # Nothing reaches Google, or the queue, inside the transaction
             assert google_calendar.call_count == 0
-            assert delay.call_count == 0
-            assert delete_delay.call_count == 0
-            # The sync and each delete are queued by commit callbacks of their own
+            assert tasks.queued == []
+            # The sync and the deletes are queued by commit callbacks of their own
             assert len(callbacks) == 2
             for callback in callbacks:
                 callback()
         created = Deadline.objects.get(client_id=create_item["create"]["clientId"])
-        delay.assert_called_once_with("project.Deadline", sorted((created.pk, self.deadline.pk)))
-        delete_delay.assert_called_once_with(
-            batch_id=batch.pk,
-            kind="DEADLINE",
-            target_id=other.pk,
-            google_calendar_event_id="google-old",
+        assert tasks.queued == [
+            (SYNC_TASK, ("project.Deadline", sorted((created.pk, self.deadline.pk))), {}, None),
+            self.batch_delete(batch.pk, ("DEADLINE", other.pk, "google-old")),
+        ]
+
+    @staticmethod
+    def batch_delete(batch_id: int | None, *events: tuple[str, int, str], attempt: int = 1) -> tuple:
+        """
+        The delete task queued for `events`: (kind, target id, Google Calendar event id)
+        """
+        return (
+            DELETE_TASK,
+            (),
+            {
+                "batch_id": batch_id,
+                "events": [
+                    {"kind": kind, "target_id": target_id, "google_calendar_event_id": event_id}
+                    for kind, target_id, event_id in events
+                ],
+                "attempt": attempt,
+            },
+            None,
         )
 
     @staticmethod
@@ -397,17 +475,14 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         return {"id": event_id, "htmlLink": f"https://calendar.google.com/event?eid={event_id}"}
 
     @contextlib.contextmanager
-    def sync(self, **calendar_methods) -> typing.Iterator[tuple[mock.MagicMock, mock.MagicMock]]:
+    def sync(self, **calendar_methods) -> typing.Iterator[tuple[mock.MagicMock, QueuedTasks]]:
         """
-        Mock Google Calendar, with its methods set from `calendar_methods`, and the queueing of a new sync task
+        Mock Google Calendar, with its methods set from `calendar_methods`, and record the queued tasks
         """
-        with (
-            mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar,
-            mock.patch.object(common_tasks.sync_change_batch_with_google_calendar, "apply_async") as apply_async,
-        ):
+        with mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar, queued_tasks() as tasks:
             calendar = google_calendar.return_value
             calendar.configure_mock(**calendar_methods)
-            yield calendar, apply_async
+            yield calendar, tasks
 
     @staticmethod
     def sync_status(deadline: Deadline) -> tuple:
@@ -423,7 +498,7 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
                 "update_remote_event.return_value": self.google_event("google-deadline"),
                 "insert_remote_event.return_value": self.google_event("google-new"),
             },
-        ) as (calendar, apply_async):
+        ) as (calendar, tasks):
             common_tasks.sync_change_batch_with_google_calendar(
                 "project.Deadline",
                 [self.deadline.pk, new.pk, synced.pk],
@@ -431,7 +506,7 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         assert [call.args[0].pk for call in calendar.update_remote_event.call_args_list] == [self.deadline.pk]
         assert [call.args[0].pk for call in calendar.insert_remote_event.call_args_list] == [new.pk]
         assert calendar.delete_event_by_id.call_count == 0
-        assert apply_async.call_count == 0
+        assert tasks.queued == []
         assert self.sync_status(self.deadline) == (Success, "google-deadline")
         assert self.sync_status(new) == (Success, "google-new")
         assert new.google_calendar_html_link == "https://calendar.google.com/event?eid=google-new"
@@ -473,16 +548,12 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
             )
             return self.google_event("google-new")
 
-        with self.sync(**{"insert_remote_event.side_effect": insert_while_a_batch_commits}) as (calendar, apply_async):
+        with self.sync(**{"insert_remote_event.side_effect": insert_while_a_batch_commits}) as (calendar, tasks):
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
         # The event id is stored, so the next sync updates the event instead of creating another
         assert self.sync_status(deadline) == (Pending, "google-new")
         assert deadline.name == "Newer"
-        apply_async.assert_called_once_with(
-            args=("project.Deadline", [deadline.pk]),
-            kwargs={"attempt": 2},
-            countdown=common_tasks.CHANGE_BATCH_SYNC_RETRY_DELAY,
-        )
+        assert tasks.queued == [sync_retry(deadline.pk)]
 
     @contextlib.contextmanager
     def sync_locked_by_another_worker(self, deadline: Deadline) -> typing.Iterator[None]:
@@ -499,23 +570,19 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
 
     def test_row_another_worker_syncs_is_synced_again(self):
         deadline = self.new_deadline(name="New", google_calendar_event_id=None, google_calendar_sync_status=Pending)
-        with self.sync_locked_by_another_worker(deadline), self.sync() as (calendar, apply_async):
+        with self.sync_locked_by_another_worker(deadline), self.sync() as (calendar, tasks):
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk, self.deadline.pk])
             assert calendar.insert_remote_event.call_count == 0
-            apply_async.assert_called_once_with(
-                args=("project.Deadline", [deadline.pk]),
-                kwargs={"attempt": 2},
-                countdown=common_tasks.CHANGE_BATCH_SYNC_RETRY_DELAY,
-            )
+            assert tasks.queued == [sync_retry(deadline.pk)]
             # The last attempt gives up, and the row stays pending for `sync-timur-data`
-            apply_async.reset_mock()
+            tasks.queued.clear()
             with self.assertLogs(common_tasks.logger, level="WARNING") as logs:
                 common_tasks.sync_change_batch_with_google_calendar(
                     "project.Deadline",
                     [deadline.pk],
                     attempt=common_tasks.CHANGE_BATCH_SYNC_MAX_ATTEMPTS,
                 )
-            assert apply_async.call_count == 0
+            assert tasks.queued == []
             assert "Gave up syncing project.Deadline" in logs.records[-1].getMessage()
         assert self.sync_status(deadline) == (Pending, None)
         # The lock is released once the task ends
@@ -530,10 +597,22 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
             Deadline.objects.filter(pk=deadline.pk).delete()
             return self.google_event("google-new")
 
-        with self.sync(**{"insert_remote_event.side_effect": insert_while_a_batch_deletes}) as (calendar, apply_async):
+        with self.sync(**{"insert_remote_event.side_effect": insert_while_a_batch_deletes}) as (calendar, tasks):
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
-        calendar.delete_event_by_id.assert_called_once_with("google-new")
-        assert apply_async.call_count == 0
+            # The retrying delete task deletes the event, and the row's own event id an insert may have used
+            assert calendar.delete_event_by_id.call_count == 0
+            assert tasks.queued == [
+                self.batch_delete(
+                    None,
+                    ("DEADLINE", deadline.pk, "google-new"),
+                    ("DEADLINE", deadline.pk, row_event_id(Deadline, deadline.pk)),
+                ),
+            ]
+            tasks.run_all()
+        assert calendar.delete_event_by_id.call_args_list == [
+            mock.call("google-new"),
+            mock.call(row_event_id(Deadline, deadline.pk)),
+        ]
 
     def test_update_remote_event(self):
         with mock.patch.object(GoogleCalendar, "__init__", return_value=None):
@@ -566,48 +645,75 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [self.deadline.pk])
         assert self.sync_status(self.deadline) == (Pending, "google-deadline")
 
-        with self.sync(**{"update_remote_event.side_effect": self.google_error(400)}) as (_, apply_async):
+        with self.sync(**{"update_remote_event.side_effect": self.google_error(400)}) as (_, tasks):
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [self.deadline.pk])
         assert self.sync_status(self.deadline) == (Failure, "google-deadline")
-        assert apply_async.call_count == 0
+        assert tasks.queued == []
 
-    @staticmethod
-    def delete_event(side_effect: list) -> tuple[mock.MagicMock, typing.Any]:
+    DELETE_GONE = ("DEADLINE", 3, "gone")
+
+    def delete_event(
+        self,
+        side_effect: typing.Any,
+        events: tuple[tuple[str, int, str], ...] = (DELETE_GONE,),
+    ) -> tuple[mock.MagicMock, QueuedTasks]:
         """
-        Run the delete task eagerly, retries included, with Google's delete returning or raising `side_effect` in turn
+        Run the delete task, and the tasks that retry it, with Google's delete returning or raising `side_effect`
         """
-        with mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar:
+        with mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar, queued_tasks() as tasks:
             google_calendar.return_value.delete_event_by_id.side_effect = side_effect
-            result = common_tasks.delete_change_batch_google_calendar_event.apply(
-                kwargs={"batch_id": 7, "kind": "DEADLINE", "target_id": 3, "google_calendar_event_id": "gone"},
-            )
-        return google_calendar.return_value.delete_event_by_id, result
+            name, args, kwargs, _ = self.batch_delete(7, *events)
+            celery_app.tasks[name](*args, **kwargs)
+            tasks.run_all()
+        return google_calendar.return_value.delete_event_by_id, tasks
 
     @staticmethod
     def google_error(status: int) -> GoogleHttpError:
         return GoogleHttpError(httplib2.Response({"status": status}), b"")
 
     def test_failed_delete_retries(self):
-        delete, result = self.delete_event([self.google_error(503), TimeoutError("timed out"), None])
+        delete, tasks = self.delete_event([self.google_error(503), TimeoutError("timed out"), None])
         assert delete.call_args_list == [mock.call("gone")] * 3
-        assert result.successful()
+        # Exponential backoff
+        assert [countdown for *_, countdown in tasks.ran] == [30, 60]
+
+    def test_failed_token_refresh_retries_the_delete(self):
+        delete, tasks = self.delete_event([GoogleRefreshError("The token endpoint is down"), None])
+        assert delete.call_args_list == [mock.call("gone")] * 2
+        assert len(tasks.ran) == 1
+
+    def test_failed_delete_retries_only_that_event(self):
+        failures = iter([self.google_error(503)])
+
+        def delete(event_id: str):
+            if event_id == "first":
+                failure = next(failures, None)
+                if failure:
+                    raise failure
+
+        delete_event_by_id, tasks = self.delete_event(
+            delete,
+            (("DEADLINE", 3, "first"), ("DEADLINE", 4, "second")),
+        )
+        # The retry deletes the failed event only
+        assert delete_event_by_id.call_args_list == [mock.call("first"), mock.call("second"), mock.call("first")]
+        assert tasks.ran == [self.batch_delete(7, ("DEADLINE", 3, "first"), attempt=2)[:3] + (30,)]
 
     def test_gone_event_counts_as_deleted(self):
         for status in (404, 410):
             with self.assertNoLogs(common_tasks.logger, level="ERROR"):
-                delete, result = self.delete_event([self.google_error(status)])
+                delete, tasks = self.delete_event([self.google_error(status)])
             assert delete.call_count == 1
-            assert result.successful()
+            assert tasks.ran == []
 
     def test_delete_gives_up_after_retries(self):
         with self.assertLogs(common_tasks.logger, level="ERROR") as logs:
-            delete, result = self.delete_event([self.google_error(500)] * 6)
+            delete, _ = self.delete_event([self.google_error(500)] * 6)
         # The first try and 5 retries
         assert delete.call_count == 6
-        assert result.failed()
-        assert logs.records[-1].getMessage() == (
-            "Failed to delete google calendar event gone of DEADLINE 3 deleted by change batch 7"
-        )
+        assert [record.getMessage() for record in logs.records] == [
+            "Failed to delete google calendar event gone of DEADLINE 3 deleted by change batch 7",
+        ]
 
     def test_delete_uses_the_event_id_at_apply(self):
         deadline = self.new_deadline(name="Unsynced", google_calendar_event_id=None, google_calendar_sync_status=Pending)
@@ -617,36 +723,23 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
             google_calendar_event_id="synced",
             google_calendar_sync_status=Success,
         )
-        with (
-            mock.patch.object(common_tasks.sync_change_batch_with_google_calendar, "delay") as delay,
-            mock.patch.object(common_tasks.delete_change_batch_google_calendar_event, "delay") as delete_delay,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
+        with queued_tasks() as tasks, self.captureOnCommitCallbacks(execute=True):
             self.apply_ok(batch)
-        assert delay.call_count == 0
-        delete_delay.assert_called_once_with(
-            batch_id=batch.pk,
-            kind="DEADLINE",
-            target_id=deadline.pk,
-            google_calendar_event_id="synced",
-        )
+        assert tasks.queued == [self.batch_delete(batch.pk, ("DEADLINE", deadline.pk, "synced"))]
         assert batch.items.get().before["googleCalendarEventId"] == "synced"
 
     def test_event_batches_reload_the_cache_after_commit(self):
         batch = self.planned(
             self.plan_kind("Event", [{"update": {"id": self.gID(self.event.pk), "name": "Winter break"}}]),
         )
-        with (
-            mock.patch.object(Event, "reload_cache") as reload_cache,
-            mock.patch.object(common_tasks.sync_change_batch_with_google_calendar, "delay") as delay,
-        ):
+        with mock.patch.object(Event, "reload_cache") as reload_cache, queued_tasks() as tasks:
             with self.captureOnCommitCallbacks(execute=False) as callbacks:
                 self.apply_ok(batch)
             assert reload_cache.call_count == 0
             for callback in callbacks:
                 callback()
             assert reload_cache.call_count == 1
-        delay.assert_called_once_with("common.Event", [self.event.pk])
+        assert tasks.queued == [(SYNC_TASK, ("common.Event", [self.event.pk]), {}, None)]
 
     def test_failed_commit_callback_skips_no_other(self):
         deleted = [
@@ -668,32 +761,31 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
                 ],
             ),
         )
-        broker_down = ConnectionError("The broker is down")
         reload_cache = mock.Mock(side_effect=ConnectionError("The cache is down"), __qualname__="Event.reload_cache")
         with (
             mock.patch.object(Event, "reload_cache", reload_cache),
             mock.patch.object(
-                common_tasks.sync_change_batch_with_google_calendar,
-                "delay",
-                side_effect=broker_down,
-            ) as delay,
-            mock.patch.object(
-                common_tasks.delete_change_batch_google_calendar_event,
-                "delay",
-                side_effect=[broker_down, None],
-            ) as delete_delay,
-            self.assertLogs(google_calendar_batches.logger, level="ERROR") as logs,
+                CeleryTask,
+                "apply_async",
+                autospec=True,
+                side_effect=ConnectionError("The broker is down"),
+            ) as apply_async,
+            self.assertLogs(google_calendar_batches.logger, level="ERROR") as sync_logs,
+            self.assertLogs(common_tasks.logger, level="ERROR") as delete_logs,
             self.captureOnCommitCallbacks(execute=True) as callbacks,
         ):
             self.apply_ok(batch)
-        assert len(callbacks) == 4
+        assert len(callbacks) == 3
         assert reload_cache.call_count == 1
-        delay.assert_called_once_with("common.Event", [self.event.pk])
-        assert [call.kwargs["target_id"] for call in delete_delay.call_args_list] == [event.pk for event in deleted]
-        assert [record.getMessage() for record in logs.records] == [
+        assert apply_async.call_count == 2
+        assert [record.getMessage() for record in sync_logs.records] == [
             f"Failed to queue the google calendar sync of common.Event [{self.event.pk}]",
-            f"Failed to queue the delete of google calendar event google-1 of EVENT {deleted[0].pk}"
-            f" deleted by change batch {batch.pk}",
+        ]
+        # Every lost delete is logged with its ids
+        assert [record.getMessage() for record in delete_logs.records] == [
+            f"Failed to queue the delete of google calendar event google-{day} of EVENT {event.pk}"
+            f" deleted by change batch {batch.pk}"
+            for day, event in zip((1, 2), deleted, strict=True)
         ]
 
     def test_failed_apply_enqueues_nothing(self):
@@ -704,9 +796,9 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         assert callbacks == []
 
     @contextlib.contextmanager
-    def fake_google(self) -> typing.Iterator[tuple[FakeGoogleCalendarEvents, mock.MagicMock]]:
+    def fake_google(self) -> typing.Iterator[tuple[FakeGoogleCalendarEvents, QueuedTasks]]:
         """
-        A real `GoogleCalendar` on a fake calendar, and a mocked queueing of a new sync task
+        A real `GoogleCalendar` on a fake calendar, and the queued tasks, recorded
         """
         fake = FakeGoogleCalendarEvents()
         with (
@@ -716,9 +808,9 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
                 "_load_service_account",
                 return_value=types.SimpleNamespace(events=lambda: fake),
             ),
-            mock.patch.object(common_tasks.sync_change_batch_with_google_calendar, "apply_async") as apply_async,
+            queued_tasks() as tasks,
         ):
-            yield fake, apply_async
+            yield fake, tasks
 
     def pending_deadline(self, name: str) -> Deadline:
         return self.new_deadline(name=name, google_calendar_event_id=None, google_calendar_sync_status=Pending)
@@ -729,6 +821,32 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         request._messages = mock.Mock()  # type: ignore[reportAttributeAccessIssue]
         with self.captureOnCommitCallbacks(execute=True):
             admin.site._registry[Deadline].save_model(request, deadline, None, True)
+
+    def test_admin_save_leaves_a_row_another_worker_syncs(self):
+        deadline = self.pending_deadline("New")
+        with self.fake_google() as (calendar, tasks):
+            with self.sync_locked_by_another_worker(deadline):
+                self.admin_save(deadline)
+            assert calendar.live() == {}
+            assert tasks.queued == [sync_retry(deadline.pk)]
+            # Once the other worker is done, the admin save syncs the row
+            self.admin_save(deadline)
+        assert list(calendar.live()) == [row_event_id(Deadline, deadline.pk)]
+        assert self.sync_status(deadline) == (Success, row_event_id(Deadline, deadline.pk))
+
+    def test_sync_timur_data_reads_each_row_under_the_lock(self):
+        synced = self.pending_deadline("Synced")
+        locked = self.pending_deadline("Locked")
+        deleted = self.pending_deadline("Deleted")
+        with self.fake_google() as (calendar, tasks), self.sync_locked_by_another_worker(locked):
+            # A batch deletes a row while the command syncs another
+            calendar.on_insert = lambda _body: Deadline.objects.filter(pk=deleted.pk).delete()
+            call_command("google_calendar", "sync-timur-data", "--deadlines", stdout=io.StringIO())
+        # The locked row is left to the other worker, and the deleted row gets no event
+        assert list(calendar.live()) == [row_event_id(Deadline, synced.pk)]
+        assert self.sync_status(synced) == (Success, row_event_id(Deadline, synced.pk))
+        assert self.sync_status(locked) == (Pending, None)
+        assert tasks.queued == [sync_retry(locked.pk)]
 
     def test_row_changed_during_the_sync_is_synced_again(self):
         deadline = self.pending_deadline("New")
@@ -741,19 +859,15 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
                 google_calendar_sync_status=Success,
             )
 
-        with self.fake_google() as (calendar, apply_async):
+        with self.fake_google() as (calendar, tasks):
             calendar.on_insert = insert_while_the_admin_saves
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
             calendar.on_insert = None
             assert self.sync_status(deadline) == (Pending, row_event_id(Deadline, deadline.pk))
-            apply_async.assert_called_once_with(
-                args=("project.Deadline", [deadline.pk]),
-                kwargs={"attempt": 2},
-                countdown=common_tasks.CHANGE_BATCH_SYNC_RETRY_DELAY,
-            )
+            assert tasks.queued == [sync_retry(deadline.pk)]
             # The queued task syncs the new name, and queues no other
             common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk], attempt=2)
-            assert apply_async.call_count == 1
+            assert len(tasks.queued) == 1
         assert self.sync_status(deadline) == (Success, row_event_id(Deadline, deadline.pk))
         [event] = calendar.live().values()
         assert event["summary"].endswith("Newer")
@@ -821,18 +935,174 @@ class TestGoogleCalendarSync(CalendarAndQuoteTestCase):
         assert self.sync_status(deadline) == (Success, "random1")
 
     def test_delete_leaves_the_event_of_a_restored_row(self):
-        kwargs = {"batch_id": 7, "kind": "DEADLINE", "target_id": self.deadline.pk}
-        with mock.patch.object(common_tasks, "GoogleCalendar") as google_calendar:
-            # A row restored with its pk syncs its event back
-            common_tasks.delete_change_batch_google_calendar_event.apply(
-                kwargs={**kwargs, "google_calendar_event_id": row_event_id(Deadline, self.deadline.pk)},
-            )
-            assert google_calendar.return_value.delete_event_by_id.call_count == 0
-            # The event of an earlier sync, with an id from Google, isn't the restored row's
-            common_tasks.delete_change_batch_google_calendar_event.apply(
-                kwargs={**kwargs, "google_calendar_event_id": "google-deadline"},
-            )
-            google_calendar.return_value.delete_event_by_id.assert_called_once_with("google-deadline")
+        delete, _ = self.delete_event(
+            None,
+            (
+                # A row restored with its pk syncs its event back
+                ("DEADLINE", self.deadline.pk, row_event_id(Deadline, self.deadline.pk)),
+                # The event of an earlier sync, with an id from Google, isn't the restored row's
+                ("DEADLINE", self.deadline.pk, "google-deadline"),
+            ),
+        )
+        delete.assert_called_once_with("google-deadline")
+
+    def test_calendar_tasks_are_acknowledged_once_they_end(self):
+        for task in (
+            common_tasks.sync_change_batch_with_google_calendar,
+            common_tasks.delete_google_calendar_events,
+        ):
+            assert (task.acks_late, task.reject_on_worker_lost, task.ignore_result) == (True, True, True)
+        # Celery reads `CELERY_TASK_ACKS_LATE`, and only the calendar tasks are acknowledged late
+        assert not hasattr(settings, "CELERY_ACKS_LATE")
+        assert celery_app.conf.task_acks_late is False
+
+    def test_apply_queues_one_delete_task_for_the_batch(self):
+        deleted = [self.new_deadline(name=f"Old {day}", google_calendar_event_id=f"google-{day}") for day in (1, 2, 3)]
+        batch = self.planned(self.plan_kind("Deadline", [{"delete": self.target(deadline)} for deadline in deleted]))
+        with queued_tasks() as tasks, self.captureOnCommitCallbacks(execute=True):
+            self.apply_ok(batch)
+        assert tasks.queued == [
+            self.batch_delete(
+                batch.pk,
+                *(("DEADLINE", deadline.pk, f"google-{day}") for day, deadline in enumerate(deleted, 1)),
+            ),
+        ]
+
+    @contextlib.contextmanager
+    def hanging_broker(self) -> typing.Iterator[None]:
+        """
+        Point Celery at a broker that accepts connections and never answers, and stop the test after 30 seconds
+        """
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(50)
+        accepted: list[socket.socket] = []
+
+        def accept():
+            with contextlib.suppress(OSError):
+                while True:
+                    accepted.append(listener.accept()[0])
+
+        threading.Thread(target=accept, daemon=True).start()
+        url = f"redis://127.0.0.1:{listener.getsockname()[1]}/0"
+
+        def stuck(*_):
+            raise StuckError
+
+        previous_handler = signal.signal(signal.SIGALRM, stuck)
+        signal.alarm(30)
+        try:
+            with (
+                override_settings(CELERY_TASK_ALWAYS_EAGER=False, CELERY_BROKER_URL=url, CELERY_BROKER_WRITE_URL=url),
+                # Connection pools made for the hanging broker, dropped afterwards
+                mock.patch.object(celery_app, "_pool", None),
+                mock.patch.object(celery_app.amqp, "_producer_pool", None),
+            ):
+                try:
+                    yield
+                finally:
+                    if (pool := vars(celery_app).get("_pool")) is not None:
+                        pool.force_close_all()
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous_handler)
+            listener.close()
+            for connection_ in accepted:
+                connection_.close()
+
+    def test_apply_doesnt_wait_for_a_hanging_broker(self):
+        deleted = [self.new_deadline(name=f"Old {day}", google_calendar_event_id=f"google-{day}") for day in range(5)]
+        batch = self.planned(
+            self.plan_kind(
+                "Deadline",
+                [
+                    {"update": {"id": self.gID(self.deadline.pk), "name": "Release 2"}},
+                    *({"delete": self.target(deadline)} for deadline in deleted),
+                ],
+            ),
+        )
+        with (
+            self.hanging_broker(),
+            self.assertLogs(google_calendar_batches.logger, level="ERROR") as sync_logs,
+            self.assertLogs(common_tasks.logger, level="ERROR") as delete_logs,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            started = time.monotonic()
+            self.apply_ok(batch)
+        # One attempt for the sync, and one for the deletes
+        assert time.monotonic() - started < 4 * common_tasks.GOOGLE_CALENDAR_PUBLISH_TIMEOUT
+        assert [record.getMessage() for record in sync_logs.records] == [
+            f"Failed to queue the google calendar sync of project.Deadline [{self.deadline.pk}]",
+        ]
+        assert [record.getMessage() for record in delete_logs.records] == [
+            *(
+                f"Failed to queue the delete of google calendar event google-{day} of DEADLINE {deadline.pk}"
+                f" deleted by change batch {batch.pk}"
+                for day, deadline in enumerate(deleted)
+            ),
+        ]
+
+    def deleted_by_a_batch(self, deadline: Deadline) -> ChangeBatchItem:
+        batch = self.planned(self.plan_kind("Deadline", [{"delete": self.target(deadline)}]))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.apply_ok(batch)
+        return batch.items.get()
+
+    def restored_by_a_batch(self, delete_item: ChangeBatchItem):
+        batch = self.planned(self.plan_kind("Deadline", [self.restore(delete_item)]))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.apply_ok(batch)
+
+    def test_event_of_a_row_deleted_during_the_insert_is_deleted_after_a_failure(self):
+        deadline = self.pending_deadline("New")
+        with self.fake_google() as (calendar, tasks):
+            calendar.on_insert = lambda _body: Deadline.objects.filter(pk=deadline.pk).delete()
+            calendar.delete_errors = [google_error(503)]
+            common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
+            tasks.run_all()
+        assert calendar.live() == {}
+
+    def test_row_deleted_and_restored_during_an_update_ends_with_one_event(self):
+        for name, read_event_id in (("Legacy", "google-legacy"), ("Own id", None)):
+            with self.subTest(name), self.fake_google() as (calendar, tasks):
+                deadline = self.new_deadline(name=name, google_calendar_sync_status=Pending)
+                read_event_id = read_event_id or row_event_id(Deadline, deadline.pk)
+                Deadline.objects.filter(pk=deadline.pk).update(google_calendar_event_id=read_event_id)
+                deadline.refresh_from_db()
+                calendar.stored[read_event_id] = {"id": read_event_id, "summary": name, "status": "confirmed"}
+
+                def delete_and_restore(_event_id, deadline=deadline):
+                    calendar.on_update = None
+                    self.restored_by_a_batch(self.deleted_by_a_batch(deadline))
+
+                calendar.on_update = delete_and_restore
+                common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
+                # The delete task's first try fails, and its retry comes after the syncs
+                tasks.run_all(deletes_last=True)
+                status, event_id = self.sync_status(deadline)
+                assert list(calendar.live()) == [event_id]
+                assert status == Success
+
+    def test_late_update_of_a_deleted_row_leaves_no_event(self):
+        deadline = self.pending_deadline("New")
+        event_id = row_event_id(Deadline, deadline.pk)
+        Deadline.objects.filter(pk=deadline.pk).update(google_calendar_event_id=event_id)
+        deadline.refresh_from_db()
+        with self.fake_google() as (calendar, tasks):
+            calendar.stored[event_id] = {"id": event_id, "summary": "New", "status": "confirmed"}
+
+            def delete_while_the_update_is_on_its_way(_event_id):
+                calendar.on_update = None
+                self.deleted_by_a_batch(deadline)
+                # The batch's delete runs before the update reaches Google, which confirms the event again
+                tasks.run_all()
+                assert calendar.live() == {}
+
+            calendar.on_update = delete_while_the_update_is_on_its_way
+            common_tasks.sync_change_batch_with_google_calendar("project.Deadline", [deadline.pk])
+            tasks.run_all()
+        assert calendar.live() == {}
+
 
 class TestEventBatch(CalendarAndQuoteTestCase):
     @typing.override

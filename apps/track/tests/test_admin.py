@@ -202,8 +202,9 @@ class TestAdminActionPermissions(TestCase):
         assert self.action_names("admin:common_event_changelist") == []
         assert self.action_names("admin:project_deadline_changelist") == []
         with (
-            mock.patch.object(common_admin, "sync_event_with_google_calendar") as sync_event,
-            mock.patch.object(project_admin, "sync_deadline_with_google_calendar") as sync_deadline,
+            mock.patch.object(common_admin, "sync_rows_with_google_calendar") as sync_event,
+            mock.patch.object(project_admin, "sync_rows_with_google_calendar") as sync_deadline,
+            self.captureOnCommitCallbacks(execute=True),
         ):
             self.run_actions()
         assert sync_event.call_count == 0
@@ -220,12 +221,13 @@ class TestAdminActionPermissions(TestCase):
             "sync_with_google_calendar",
         ]
         with (
-            mock.patch.object(common_admin, "sync_event_with_google_calendar") as sync_event,
-            mock.patch.object(project_admin, "sync_deadline_with_google_calendar") as sync_deadline,
+            mock.patch.object(common_admin, "sync_rows_with_google_calendar") as sync_event,
+            mock.patch.object(project_admin, "sync_rows_with_google_calendar") as sync_deadline,
+            self.captureOnCommitCallbacks(execute=True),
         ):
             self.run_actions()
-        sync_event.assert_called_once_with(self.event)
-        sync_deadline.assert_called_once_with(self.deadline)
+        sync_event.assert_called_once_with(Event, [self.event.pk])
+        sync_deadline.assert_called_once_with(Deadline, [self.deadline.pk])
         self.time_entry.refresh_from_db()
         assert self.time_entry.is_billable is False
 

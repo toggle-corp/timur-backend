@@ -5,14 +5,14 @@ import typing
 from django.core.management.base import BaseCommand
 
 from apps.common.models import Event
-from apps.common.tasks import sync_event_with_google_calendar
+from apps.common.tasks import queue_google_calendar_sync_retry, sync_google_calendar_row
 from apps.common.utils.google_calendar import (
+    GoogleCalendar,
     GoogleCalendarInitialisationError,
     GoogleCalendarShareRoleType,
     GoogleServiceAccount,
 )
 from apps.project.models import Deadline
-from apps.project.tasks import sync_deadline_with_google_calendar
 from main import config
 
 CommandActionType = typing.Literal[
@@ -203,46 +203,39 @@ class Command(BaseCommand):
             return
         self.stdout.write(self.style.ERROR("Skipped"))
 
-    def _sync_timur_events(self, force_update):
-        self.stdout.write("Syncing timur events with google calendar")
+    def _sync_timur_rows(self, gc: GoogleCalendar, model: type[Event] | type[Deadline], force_update: bool):
+        """
+        Sync each row through the per-row lock that the sync task takes. The rows are read again under the lock, so a
+        row that another worker syncs is left to it, and a row deleted since the command listed it is skipped
+        """
+        name = model._meta.verbose_name_plural
+        self.stdout.write(f"Syncing timur {name} with google calendar")
 
-        to_process_qs = Event.objects.all()
+        to_process_qs = model.objects.all()
 
         if not force_update:
-            to_process_qs = to_process_qs.exclude(google_calendar_sync_status=Event.GoogleCalendarSyncStatus.SUCCESS)
-        elif not self.confirm(f"Are you sure? This will update {to_process_qs.count()} events"):
+            to_process_qs = to_process_qs.exclude(google_calendar_sync_status=model.GoogleCalendarSyncStatus.SUCCESS)
+        elif not self.confirm(f"Are you sure? This will update {to_process_qs.count()} {name}"):
             return
 
-        if to_process_qs.count() == 0:
+        pks = list(to_process_qs.order_by("pk").values_list("pk", flat=True))
+        if not pks:
             self.stdout.write(" - All up-to-date")
             return
 
-        total_count = to_process_qs.count()
-        for index, event in enumerate(to_process_qs.iterator(), start=1):
-            sync_event_with_google_calendar(event, force_update=force_update)
-            self.stdout.write(f" - [{index}/{total_count}]: {event.get_google_calendar_sync_status_display()} - {event}")
-
-    def _sync_timur_deadlines(self, force_update):
-        self.stdout.write("Syncing timur deadlines with google calendar")
-
-        to_process_qs = Deadline.objects.all()
-
-        if not force_update:
-            to_process_qs = to_process_qs.exclude(google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.SUCCESS)
-        elif not self.confirm(f"Are you sure? This will update {to_process_qs.count()} deadlines"):
-            return
-
-        if to_process_qs.count() == 0:
-            self.stdout.write(" - All up-to-date")
-
-        total_count = to_process_qs.count()
-        for index, deadline in enumerate(to_process_qs.iterator(), start=1):
-            sync_deadline_with_google_calendar(deadline, force_update=force_update)
+        retry_ids = []
+        for index, pk in enumerate(pks, start=1):
+            if not sync_google_calendar_row(gc, model, pk, force=force_update):
+                retry_ids.append(pk)
+            timur_obj = model.objects.filter(pk=pk).first()
+            if timur_obj is None:
+                self.stdout.write(f" - [{index}/{len(pks)}]: Deleted - {pk}")
+                continue
+            label = timur_obj.display_name if isinstance(timur_obj, Deadline) else str(timur_obj)
             self.stdout.write(
-                f" - [{index}/{total_count}]: "
-                + deadline.get_google_calendar_sync_status_display()
-                + f" - {deadline.display_name}",
+                f" - [{index}/{len(pks)}]: {timur_obj.get_google_calendar_sync_status_display()} - {label}",
             )
+        queue_google_calendar_sync_retry(model, retry_ids, attempt=1)
 
     def sync_timur_data(self, **options):
         force_update = options["force_update"]
@@ -250,11 +243,15 @@ class Command(BaseCommand):
         process_events = process_all or options["events"]
         process_deadlines = process_all or options["deadlines"]
 
+        if not (process_events or process_deadlines):
+            return
+        gc = GoogleCalendar()
+
         if process_events:
-            self._sync_timur_events(force_update)
+            self._sync_timur_rows(gc, Event, force_update)
 
         if process_deadlines:
-            self._sync_timur_deadlines(force_update)
+            self._sync_timur_rows(gc, Deadline, force_update)
 
     def reset_timur_data(self, service: GoogleServiceAccount):
         to_process_event_qs = Event.objects.filter(google_calendar_event_id__isnull=False).all()

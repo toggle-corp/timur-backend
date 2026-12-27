@@ -1,3 +1,4 @@
+import functools
 import typing
 
 from allauth.account.models import EmailAddress, EmailConfirmation
@@ -22,7 +23,7 @@ from reversion.models import Revision, Version, VersionQuerySet
 from apps.api_token.models import ApiToken
 
 from .models import Event, UserResource
-from .tasks import sync_event_with_google_calendar
+from .tasks import sync_rows_with_google_calendar
 
 if typing.TYPE_CHECKING:
     from apps.user.models import User
@@ -270,11 +271,9 @@ class UserResourceTabularInline(admin.TabularInline):
 # -- Common Models
 @admin.action(description="Sync with google calendar", permissions=["change"])
 def sync_with_google_calendar(modeladmin, request, queryset):
-    to_process_qs = queryset.exclude(
-        google_calendar_sync_status=Event.GoogleCalendarSyncStatus.SUCCESS,
-    )
-    for event in to_process_qs.iterator():
-        sync_event_with_google_calendar(event)
+    to_process_qs = queryset.exclude(google_calendar_sync_status=Event.GoogleCalendarSyncStatus.SUCCESS)
+    pks = list(to_process_qs.values_list("pk", flat=True))
+    transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Event, pks))
 
 
 @admin.register(Event)
@@ -315,4 +314,4 @@ class EventAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         obj.google_calendar_sync_status = Event.GoogleCalendarSyncStatus.PENDING
         super().save_model(request, obj, form, change)
         # FIXME(thenav56): Make this async with celery
-        sync_event_with_google_calendar(obj)
+        transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Event, [obj.pk]))
