@@ -18,7 +18,7 @@ from apps.common.factories import EventFactory
 from apps.journal.factories import JournalFactory
 from apps.journal.models import Journal, JournalAvailabilityHistory
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Deadline, ProjectRepository
+from apps.project.models import Deadline, Project, ProjectRepository
 from apps.slack_availability.factories import SlackAvailabilityRunFactory, SlackAvailabilityThreadFactory
 from apps.standup.factories import DailyUserStandupFactory, QuoteFactory, StandupGatherAroundMediaFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -376,6 +376,14 @@ class TestEveryAdminPageForGroupMembers(TestCase):
     def test_member_of_both_groups_saves_change_forms(self):
         saved = self.saved_change_forms((PROJECT_MANAGER, QUOTE_MANAGER))
         assert saved == dict.fromkeys([*PROJECT_MANAGER_EDITABLE, *QUOTE_MANAGER_EDITABLE], 302)
+
+    def test_project_manager_edits_the_inlines_of_projects_and_contracts(self):
+        self.client.force_login(group_member(PROJECT_MANAGER))
+        for model, prefixes in ((Project, {"repositories", "slack_channels"}), (Contract, {"changes", "tasks"})):
+            response = self.client.get(reverse(url_name(model, "change"), args=[self.objects[model].pk]))
+            formsets = [inline.formset for inline in response.context["inline_admin_formsets"]]
+            assert {formset.prefix for formset in formsets} == prefixes
+            assert all(inline.has_change_permission for inline in response.context["inline_admin_formsets"])
 
     def test_contract_form_saves_its_tasks(self):
         self.client.force_login(group_member(PROJECT_MANAGER))

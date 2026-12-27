@@ -74,6 +74,7 @@ type AppEnumCollection {
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
   ProjectRepositoryPurpose: [AppEnumCollectionProjectRepositoryPurpose!]!
+  ProjectSlackChannelPurpose: [AppEnumCollectionProjectSlackChannelPurpose!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
   ApiTokenStatus: [AppEnumCollectionApiTokenStatus!]!
   ApiTokenAllowedNetworks: [AppEnumCollectionApiTokenAllowedNetworks!]!
@@ -157,6 +158,11 @@ type AppEnumCollectionJournalWfhType {
 
 type AppEnumCollectionProjectRepositoryPurpose {
   key: ProjectRepositoryPurposeEnum!
+  label: String!
+}
+
+type AppEnumCollectionProjectSlackChannelPurpose {
+  key: ProjectSlackChannelPurposeEnum!
   label: String!
 }
 
@@ -1239,6 +1245,23 @@ type ProjectRepositoryType implements UserResourceTypeMixin {
   purposeDisplay: String!
 }
 
+enum ProjectSlackChannelPurposeEnum {
+  DISCUSSION
+  DEPLOYMENT
+}
+
+type ProjectSlackChannelType implements UserResourceTypeMixin {
+  createdAt: DateTime!
+  modifiedAt: DateTime!
+  createdBy: UserType!
+  modifiedBy: UserType!
+  id: ID!
+  projectId: ID!
+  channelId: String!
+  purpose: ProjectSlackChannelPurposeEnum!
+  purposeDisplay: String!
+}
+
 type ProjectType implements UserResourceTypeMixin {
   createdAt: DateTime!
   modifiedAt: DateTime!
@@ -1268,6 +1291,9 @@ type ProjectType implements UserResourceTypeMixin {
 
   """Repositories of the project, active ones first"""
   repositories: [ProjectRepositoryType!]!
+
+  """Slack channels of the project, at most one for each purpose"""
+  slackChannels: [ProjectSlackChannelType!]!
 }
 
 type ProjectTypeCountList {

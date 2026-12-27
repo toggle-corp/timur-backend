@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Client, Project, ProjectRepository
+from apps.project.models import Client, Project, ProjectRepository, ProjectSlackChannel
 from apps.track.factories import ContractFactory, TaskFactory
 from apps.track.models import Contract, ContractChange
 
@@ -127,6 +127,27 @@ class TestProjectAndContractContext(ScopeTestCase):
         content = self.token_query(query, [S.PROJECT_READ], variables)
         assert content["data"]["private"]["client"] == {"isInternal": True}
 
+    def test_slack_channels_of_a_project_by_purpose(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        other = ProjectFactory.create(
+            project_client=self.project.project_client,
+            contractor=self.project.contractor,
+            **ur,
+        )
+        purpose = ProjectSlackChannel.Purpose
+        for project, channel_purpose, channel_id in (
+            (self.project, purpose.DEPLOYMENT, "C0000000002"),
+            (self.project, purpose.DISCUSSION, "C0000000001"),
+            (other, purpose.DISCUSSION, "C0000000003"),
+        ):
+            ProjectSlackChannel.objects.create(project=project, purpose=channel_purpose, channel_id=channel_id, **ur)
+        query = "query ($pk: ID!) { private { project(pk: $pk) { slackChannels { purpose channelId } } } }"
+        content = self.token_query(query, [S.PROJECT_READ], {"pk": self.gID(self.project.pk)})
+        assert content["data"]["private"]["project"]["slackChannels"] == [
+            {"purpose": "DISCUSSION", "channelId": "C0000000001"},
+            {"purpose": "DEPLOYMENT", "channelId": "C0000000002"},
+        ]
+
     def test_tokens_need_the_context_scope_for_context_text_only(self):
         variables = {"pk": self.gID(self.project.pk)}
         content = self.token_query(PROJECT_WITHOUT_CONTEXT, [S.PROJECT_READ], variables)
@@ -206,6 +227,19 @@ class TestValidation(ScopeTestCase):
             project.save(update_fields=["slug"])
             content = self.token_query(query, [S.PROJECT_READ], variables)
             assert content["data"]["private"]["contract"] == {"scopingFolder": expected}
+
+    def test_slack_channels_of_a_project(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        project = self.task.contract.project
+        purpose = ProjectSlackChannel.Purpose
+        ProjectSlackChannel.objects.create(project=project, purpose=purpose.DISCUSSION, channel_id="C0123456789", **ur)
+        # One channel can have both purposes
+        ProjectSlackChannel(project=project, purpose=purpose.DEPLOYMENT, channel_id="C0123456789", **ur).full_clean()
+        with pytest.raises(ValidationError, match="already exists"):
+            ProjectSlackChannel(project=project, purpose=purpose.DISCUSSION, channel_id="C9876543210", **ur).full_clean()
+        for channel_id in ("#helix", "helix-deploy", "U0123456789", "c0123456789", "C0123456789\n"):
+            with pytest.raises(ValidationError, match="channel ID"):
+                ProjectSlackChannel(project=project, purpose=purpose.DEPLOYMENT, channel_id=channel_id, **ur).full_clean()
 
     def test_task_repository_of_the_same_project(self):
         ur = dict(created_by=self.user, modified_by=self.user)

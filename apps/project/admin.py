@@ -11,7 +11,7 @@ from django.utils.translation import gettext_lazy as _
 from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.common.tasks import sync_rows_with_google_calendar
 
-from .models import Client, Contractor, Deadline, Project, ProjectRepository
+from .models import Client, Contractor, Deadline, Project, ProjectRepository, ProjectSlackChannel
 
 
 @admin.register(Client)
@@ -98,6 +98,12 @@ class ProjectRepositoryInline(UserResourceTabularInline):
     extra = 0
 
 
+class ProjectSlackChannelInline(UserResourceTabularInline):
+    model = ProjectSlackChannel
+    ordering = ("purpose",)
+    extra = 0
+
+
 @admin.register(ProjectRepository)
 class ProjectRepositoryAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("url", "project__name")
@@ -115,6 +121,6 @@ class ProjectAdmin(VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Contractor", "contractor"),
     )
     autocomplete_fields = ("tech_lead", "project_manager")
-    inlines = [ProjectRepositoryInline]
+    inlines = [ProjectRepositoryInline, ProjectSlackChannelInline]
 
     list_display = ("name", "slug", "slide_order", "tech_lead", "project_manager")

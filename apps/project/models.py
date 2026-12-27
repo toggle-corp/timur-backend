@@ -152,6 +152,32 @@ class ProjectRepository(UserResource):
         return self.url
 
 
+class ProjectSlackChannel(UserResource):
+    class Purpose(models.IntegerChoices):
+        DISCUSSION = 1, _("Discussion")
+        DEPLOYMENT = 2, _("Deployment")
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="slack_channels")
+    purpose = models.PositiveSmallIntegerField(choices=Purpose.choices)
+    channel_id = models.CharField(
+        _("Channel ID"),
+        max_length=20,
+        validators=[RegexValidator(r"^[CG][A-Z0-9]{8,}\Z", _("Use the channel ID, such as C0123456789, not its name."))],
+        help_text=_("At the bottom of the channel's details in Slack. One channel can have both purposes."),
+    )
+
+    project_id: int
+
+    class Meta:  # type: ignore [reportIncompatibleVariableOverride]
+        constraints = [
+            models.UniqueConstraint(fields=("project", "purpose"), name="project_slack_channel_unique_purpose"),
+        ]
+
+    @typing.override
+    def __str__(self):
+        return self.channel_id
+
+
 class Deadline(UserResource):
     class GoogleCalendarSyncStatus(models.IntegerChoices):
         PENDING = 1, "Pending"
