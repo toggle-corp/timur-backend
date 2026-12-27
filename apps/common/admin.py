@@ -8,8 +8,8 @@ from django.contrib.admin.utils import unquote
 from django.contrib.admin.widgets import AdminTextInputWidget
 from django.contrib.auth import get_permission_codename
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import PermissionDenied
-from django.db import models
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import models, router, transaction
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils.html import format_html
@@ -65,7 +65,35 @@ class DjangoQLSearchMixin(BaseDjangoQLSearchMixin):
     djangoql_schema = AdminDjangoQLSchema
 
 
-class VersionAdmin(OgVersionAdmin):
+class LockOnPostAdminMixin:
+    """
+    On a POST inside a transaction (the change and delete forms), locks the row before the admin reads it, so the form
+    validates and saves the current row and holds the lock until the admin's transaction ends. A row deleted before
+    the lock gives the admin's "doesn't exist" redirect, so a change form save never inserts it again. Values the editor
+    posts overwrite the current ones
+    """
+
+    model: type[models.Model]
+
+    def get_object(self, request: HttpRequest, object_id: str, from_field: str | None = None):
+        using = router.db_for_write(self.model)
+        if request.method == "POST" and transaction.get_connection(using).in_atomic_block:
+            opts = self.model._meta
+            field = typing.cast("models.Field", opts.pk if from_field is None else opts.get_field(from_field))
+            try:
+                value = field.to_python(object_id)
+            except (ValidationError, ValueError):
+                return None
+            list(
+                self.model._base_manager.using(using)
+                .select_for_update()
+                .filter(**{field.name: value})
+                .values_list("pk", flat=True),
+            )
+        return super().get_object(request, object_id, from_field)  # type: ignore[reportAttributeAccessIssue]
+
+
+class VersionAdmin(LockOnPostAdminMixin, OgVersionAdmin):
     """
     Revert and recover act only on versions of this admin's model. Reverting a revision restores every object
     in it, so a non-superuser needs the permission for every model in the revision

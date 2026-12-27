@@ -38,7 +38,7 @@ class PrivateMutation:
     ) -> MutationResponseType[TimeEntryType]:
         queryset = TimeEntryType.get_queryset(None, None, info).filter(user=info.context.request.user)
         instance = await get_object_or_404_async(queryset, id=id)
-        return await TimeEntryMutation.handle_update_mutation(data, info, None, instance)
+        return await TimeEntryMutation.handle_update_mutation(data, info, None, queryset, instance.pk)
 
     # FIXME: remove this later
     @strawberry.mutation(metadata=field_scope(ApiTokenScope.MY_TIME_ENTRY_WRITE))

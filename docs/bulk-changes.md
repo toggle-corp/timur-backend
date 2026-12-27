@@ -533,6 +533,7 @@ mutation ApplyChangeBatch($id: ID!) {
 
 - Only the user who planned the batch can apply it, within 24 hours of planning (`expiresAt`).
 - Applying locks the changed records, and for task and contract batches the contracts or projects they are in or move to. It then compares each record with its stored `before` values and runs the validation again, archive rules included. All changes are written in one transaction. A contract or project archived during the apply waits for it to finish, so no task or contract lands in an archived parent.
+- Edits through the API (`updateTimeEntry`, `bulkTimeEntry`, `cudTimeEntry`, `updateJournal`) and admin change forms lock the row they save. An edit sent during an apply waits for it, then applies on top of the batch's changes: fields the edit doesn't send keep the batch's values, and fields it sends overwrite them. An edit of a row the batch deleted returns the not found error (the admin shows that the record doesn't exist) and doesn't create the row again.
 - Records of every kind but time entries get `modifiedBy` set to the user who applies the batch, and created ones also get `createdBy`.
 - Deletes remove the rows with a queryset delete, which skips the model's `delete()`.
 - Applying a deadline batch also locks the contracts its deadlines are in or move to.
