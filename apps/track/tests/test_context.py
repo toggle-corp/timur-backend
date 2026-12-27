@@ -148,6 +148,15 @@ class TestProjectAndContractContext(ScopeTestCase):
             {"purpose": "DEPLOYMENT", "channelId": "C0000000002"},
         ]
 
+    def test_catch_all_contracts_are_flagged(self):
+        query = "query ($pk: ID!) { private { contract(pk: $pk) { isCatchAll } } }"
+        variables = {"pk": self.gID(self.contract.pk)}
+        content = self.token_query(query, [S.PROJECT_READ], variables)
+        assert content["data"]["private"]["contract"] == {"isCatchAll": False}
+        Contract.objects.filter(pk=self.contract.pk).update(is_catch_all=True)
+        content = self.token_query(query, [S.PROJECT_READ], variables)
+        assert content["data"]["private"]["contract"] == {"isCatchAll": True}
+
     def test_tokens_need_the_context_scope_for_context_text_only(self):
         variables = {"pk": self.gID(self.project.pk)}
         content = self.token_query(PROJECT_WITHOUT_CONTEXT, [S.PROJECT_READ], variables)

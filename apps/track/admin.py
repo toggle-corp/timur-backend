@@ -51,6 +51,7 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Project", "project"),
         AutocompleteFilterFactory("Created By", "created_by"),
         "is_archived",
+        "is_catch_all",
         "kind",
         "status",
     )

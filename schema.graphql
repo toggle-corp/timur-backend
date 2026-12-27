@@ -560,6 +560,7 @@ type ContractType implements UserResourceTypeMixin {
   startDate: Date
   endDate: Date
   contractedHours: Float
+  isCatchAll: Boolean!
   name: String!
   description: String
   slug: String

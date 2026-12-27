@@ -43,6 +43,7 @@ from .dependents import Dependents, merge_dependents
 RESTORE_FIELDS = {
     "slug": "slug",
     "contractedHours": "contracted_hours",
+    "isCatchAll": "is_catch_all",
     "scope": "scope",
     "outOfScope": "out_of_scope",
     "definitionOfDone": "definition_of_done",

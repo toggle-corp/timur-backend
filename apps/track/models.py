@@ -48,6 +48,10 @@ class Contract(UserResource):
         blank=True,
         help_text=_("Hours agreed with the client, when they differ from the estimate."),
     )
+    is_catch_all = models.BooleanField(
+        default=False,
+        help_text=_("For time without a proper task, such as company routines. Not measured against an estimate."),
+    )
     slug = models.CharField(
         max_length=17,
         null=True,

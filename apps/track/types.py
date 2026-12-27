@@ -64,6 +64,7 @@ class ContractType(UserResourceTypeMixin):
     start_date: strawberry.auto
     end_date: strawberry.auto
     contracted_hours: strawberry.auto
+    is_catch_all: strawberry.auto
 
     name = string_field(Contract.name)
     description = string_field(Contract.description)
