@@ -57,10 +57,18 @@ INTROSPECTION_ROOTS = frozenset({"__schema", "__type"})
 INTROSPECTION_LISTS = frozenset({"fields", "interfaces", "possibleTypes", "inputFields"})
 
 LIMIT_EXCEEDED = "limit_exceeded"
+INVALID_ARGUMENT = "invalid_argument"
 
 
 def limit_error(message: str, limit: str, nodes=None) -> GraphQLError:
     return GraphQLError(message, nodes, extensions={"code": LIMIT_EXCEEDED, "limit": limit})
+
+
+def invalid_argument_error(message: str, argument: str) -> GraphQLError:
+    """
+    A field argument out of its valid range. `message` must not quote the submitted value: it is logged
+    """
+    return GraphQLError(message, extensions={"code": INVALID_ARGUMENT, "argument": argument})
 
 
 class SelectionStats(typing.NamedTuple):

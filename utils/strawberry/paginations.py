@@ -21,6 +21,7 @@ from strawberry_django.utils.typing import unwrap_type
 
 import strawberry
 from apps.api_token.scopes import ScopeTag, type_scope
+from main.graphql.limits import invalid_argument_error
 
 if typing.TYPE_CHECKING:
     from strawberry.types import Info
@@ -28,13 +29,19 @@ if typing.TYPE_CHECKING:
 
 def process_pagination(pagination: OffsetPaginationInput | None, max_limit: int | None = None) -> OffsetPaginationInput:
     """
-    Mutate pagination object to make sure limit is at most `max_limit` (default: STRAWBERRY_MAX_PAGINATION_LIMIT)
+    Mutate pagination object to make sure limit is at most `max_limit` (default: STRAWBERRY_MAX_PAGINATION_LIMIT).
+    A limit of -1 (the input's default) gives the default page size, and 0 an empty page. A negative offset or a limit
+    below -1 raises a GraphQL error
     """
     if pagination is strawberry.UNSET or pagination is None:
         pagination = OffsetPaginationInput(
             offset=0,
             limit=settings.STRAWBERRY_DEFAULT_PAGINATION_LIMIT,
         )
+    if pagination.offset < 0:
+        raise invalid_argument_error("Pagination offset can't be negative.", "pagination.offset")
+    if pagination.limit < -1:
+        raise invalid_argument_error("Pagination limit can't be negative.", "pagination.limit")
     if pagination.limit == -1:
         pagination.limit = settings.STRAWBERRY_DEFAULT_PAGINATION_LIMIT
     if max_limit is None:

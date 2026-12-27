@@ -445,13 +445,38 @@ class TestTimeEntryAggregatesQuery(TestCase):
         page = self._aggregates([], pagination={"offset": 1, "limit": 1})
         assert (page["totalRows"], page["rows"]) == (1, [])
 
+    def test_negative_pagination_rejected(self):
+        cases = [
+            ({"offset": -1}, "Pagination offset can't be negative.", "pagination.offset"),
+            ({"offset": 0, "limit": -2}, "Pagination limit can't be negative.", "pagination.limit"),
+        ]
+        for pagination, message, argument in cases:
+            with self.assertLogs("strawberry.execution", level="DEBUG") as logs:
+                content = self._aggregates(["DATE"], pagination=pagination, assert_errors=True)
+            assert [(error["message"], error["extensions"]) for error in content["errors"]] == [
+                (message, {"code": "invalid_argument", "argument": argument}),
+            ]
+            assert [(record.levelname, record.getMessage()) for record in logs.records] == [
+                ("INFO", f"GraphQL argument rejected: {message}"),
+            ]
+            assert logs.records[0].exc_info is None
+
+    def test_limit_zero_returns_only_counts(self):
+        for group_by in (["DATE"], []):
+            page = self._aggregates(group_by, pagination={"offset": 0, "limit": 0})
+            assert (page["totalRows"] > 0, page["limit"], page["rows"]) == (True, 0, [])
+
     def test_date_range_limit(self):
         result = self._aggregates([], date_gte="2023-01-01", date_lte="2024-12-31")
         assert result["totals"]["entryCount"] == 7
-        content = self._aggregates([], date_gte="2023-01-01", date_lte="2025-01-01", assert_errors=True)
+        with self.assertLogs("strawberry.execution", level="DEBUG") as logs:
+            content = self._aggregates([], date_gte="2023-01-01", date_lte="2025-01-01", assert_errors=True)
         assert content["data"] is None
         assert [(error["message"], error["extensions"]) for error in content["errors"]] == [
             ("Date range can be at most 731 days.", {"code": "limit_exceeded", "limit": "date_range"}),
+        ]
+        assert [(record.levelname, record.getMessage()) for record in logs.records] == [
+            ("INFO", "GraphQL argument rejected: Date range can be at most 731 days."),
         ]
 
     def test_group_by_limits(self):

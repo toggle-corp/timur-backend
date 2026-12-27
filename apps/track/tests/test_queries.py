@@ -472,6 +472,21 @@ class TestTimeEntriesPageSize(TestCase):
         page = self._time_entries({"offset": 0, "limit": 5000})
         assert (page["count"], page["limit"], len(page["items"])) == (1001, 1000, 1000)
 
+    def test_negative_pagination_rejected(self):
+        for query in (self.TIME_ENTRIES, self.TASKS):
+            for pagination, message in (
+                ({"offset": -1, "limit": 10}, "Pagination offset can't be negative."),
+                ({"offset": 0, "limit": -2}, "Pagination limit can't be negative."),
+            ):
+                with self.assertLogs("strawberry.execution", level="DEBUG") as logs:
+                    content = self.query_check(query, variables={"pagination": pagination}, assert_errors=True)
+                assert [error["message"] for error in content["errors"]] == [message]
+                assert [record.levelname for record in logs.records] == ["INFO"]
+
+    def test_limit_zero_returns_only_the_count(self):
+        page = self._time_entries({"offset": 0, "limit": 0})
+        assert (page["count"], page["limit"], page["items"]) == (1001, 0, [])
+
     def test_query_count_does_not_grow_with_page_size(self):
         query_counts = []
         for limit in (10, 1000):
