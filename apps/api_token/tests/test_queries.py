@@ -93,7 +93,7 @@ class TestMyApiTokens(TestCase):
             "TIME_ENTRY_WRITE",
             "CHANGE_AUDIT_READ",
             "LEAVE_READ",
-            "PEOPLE_CONTEXT_READ",
+            "USER_CONTEXT_READ",
         ]
         assert all(item["label"] and item["description"] and item["resourceDescription"] for item in items)
         resources = {item["key"]: (item["resource"], item["action"], item["resourceLabel"]) for item in items}
@@ -116,7 +116,7 @@ class TestMyApiTokens(TestCase):
             "TIME_ENTRY_WRITE": ("time_entry", "write", "All users' time entries"),
             "CHANGE_AUDIT_READ": ("change_audit", "read", "Change audit"),
             "LEAVE_READ": ("leave", "read", "All users' leave & WFH"),
-            "PEOPLE_CONTEXT_READ": ("people_context", "read", "People context"),
+            "USER_CONTEXT_READ": ("user_context", "read", "User context"),
         }
 
     def test_scope_enum_has_required_permission(self):

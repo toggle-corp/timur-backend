@@ -18,7 +18,7 @@ from utils.strawberry.types import string_field
 from .models import User
 
 
-@type_scope(ApiTokenScope.PEOPLE_CONTEXT_READ)
+@type_scope(ApiTokenScope.USER_CONTEXT_READ)
 @strawberry_django.type(User)
 class UserContextType:
     focus_areas = string_field(User.focus_areas)
@@ -64,7 +64,7 @@ class UserBaseType:
 
     @strawberry.field(
         description="Null for users who are not the person and can't view the context of others",
-        metadata=field_scope(ApiTokenScope.PEOPLE_CONTEXT_READ),
+        metadata=field_scope(ApiTokenScope.USER_CONTEXT_READ),
     )
     async def context(self, user: strawberry.Parent[User], info: Info) -> UserContextType | None:
         allowed = await sync_to_async(user.context_visible_to)(info.context.request.user)

@@ -99,11 +99,11 @@ class TestPeopleContext(ScopeTestCase):
         me = self.query_check(ME)["data"]["public"]["me"]
         assert me == {"context": {"skills": "Django, PostGIS", "growingInto": None}}
 
-    def test_tokens_need_the_people_context_scope(self):
+    def test_tokens_need_the_user_context_scope(self):
         self.user.user_permissions.add(Permission.objects.get(codename="view_user_context"))
         variables = {"pk": self.person.pk}
         content = self.token_query(USER, [S.USER_READ], variables)
-        assert "missing scope: people_context:read" in self.error_messages(content)
-        content = self.token_query(USER, [S.USER_READ, S.PEOPLE_CONTEXT_READ], variables)
+        assert "missing scope: user_context:read" in self.error_messages(content)
+        content = self.token_query(USER, [S.USER_READ, S.USER_CONTEXT_READ], variables)
         assert "errors" not in content
         assert content["data"]["private"]["users"]["items"][0]["context"]["skills"] == "Django, PostGIS"
