@@ -4,9 +4,6 @@ Bulk changes to tasks, for users who can manage tasks.
 
 import typing
 
-from django.db import models
-from rest_framework import serializers
-
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.models import ProjectRepository
 from apps.track.models import MANAGE_TASKS_PERM, ChangeBatch, Task
@@ -15,7 +12,7 @@ from apps.track.serializers import TaskBatchCreateSerializer, TaskBatchRestoreSe
 from apps.user.models import User
 
 from .archivable import ArchivableChangeHandler
-from .base import BatchError, ItemInput, RestoreSources, register
+from .base import ItemInput, RestoreSources, register
 
 
 class TaskChangeHandler(ArchivableChangeHandler):
@@ -40,6 +37,7 @@ class TaskChangeHandler(ArchivableChangeHandler):
     client_id_used_message = "A task with this client id already exists."
     parent_field = "contract"
     parent_label = "contract"
+    related_fields = ("repository",)
 
     @typing.override
     def snapshot(self, instance: Task) -> dict:
@@ -52,31 +50,6 @@ class TaskChangeHandler(ArchivableChangeHandler):
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
-
-    @typing.override
-    def load(self, target_ids: list[int], lock: bool = False) -> dict[int, typing.Any]:
-        tasks = super().load(target_ids, lock=lock)
-        models.prefetch_related_objects(list(tasks.values()), "repository")
-        return tasks
-
-    @typing.override
-    def validate(
-        self,
-        serializer: serializers.Serializer,
-        index: int,
-        instance: Task | None,
-        prepare: typing.Callable[[Task], None] | None = None,
-    ) -> tuple[Task | None, list[BatchError]]:
-        def prepare_task(task: Task):
-            """
-            A task that moves to another project loses its repository, which belongs to the old project
-            """
-            if prepare is not None:
-                prepare(task)
-            if task.repository is not None and task.repository.project_id != task.contract.project_id:
-                task.repository = None
-
-        return super().validate(serializer, index, instance, prepare_task)
 
     @typing.override
     def prepare_restore(self, item: ItemInput, instance: Task, values: dict, sources: RestoreSources, actor: User):

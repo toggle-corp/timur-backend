@@ -346,14 +346,6 @@ class TestTaskBatch(ChangeBatchTestCase):
             self.task.refresh_from_db()
             assert (self.task.contract, self.task.repository) == (contract, expected)
 
-    def test_batch_planned_before_a_field_existed(self):
-        batch = self.planned(self.plan_task([{"update": {"id": self.gID(self.task.pk), "name": "Renamed"}}]))
-        item = batch.items.get()
-        for values in (item.before, item.after):
-            del values["epicCode"]
-        item.save()
-        assert self.errors(self.apply(batch.pk)) == [(0, "id", ["The task changed after the batch was planned."])]
-
     def test_epic_code(self):
         """
         A batch sets, changes and clears the epic code. A move to another contract keeps it
@@ -654,25 +646,23 @@ class TestContractBatch(ChangeBatchTestCase):
     def test_slugs_within_a_batch(self):
         Contract.objects.filter(pk=self.contract.pk).update(slug="app2026")
         Contract.objects.filter(pk=self.contract_2.pk).update(slug="app2027")
+        Contract.objects.filter(pk=self.archived_contract.pk).update(slug="old")
         message = ["Another contract of the project has this slug."]
 
         def update(contract, **values) -> dict:
             return {"update": {"id": self.gID(contract.pk), **values}}
 
-        deleted = ContractFactory.create(project=self.project, slug="app2028", **self.ur_kwargs)
-        reuse = [{"delete": self.target(deleted)}, self.create_contract_item(slug="app2028")]
         for items, expected in (
             ([self.create_contract_item(slug="new"), self.create_contract_item(slug="new")], [1]),
             ([update(self.contract, slug="new"), update(self.contract_2, slug="new")], [1]),
             ([update(self.contract, slug="app2027"), update(self.contract_2, slug="app2026")], [0, 1]),
             ([update(self.contract, slug=None), self.create_contract_item(slug="app2026")], [1]),
+            ([{"delete": self.target(self.archived_contract)}, self.create_contract_item(slug="old")], [1]),
             # Another project, and the contract's own slug
             ([self.create_contract_item(slug="app2026", project=self.gID(self.project_2.pk))], []),
             ([update(self.contract, slug="app2026", name="Renamed")], []),
         ):
             assert self.errors(self.plan_contract(items)) == [(index, "slug", message) for index in expected], items
-        # The slug of a contract that the batch deletes is free
-        assert self.apply(self.planned(self.plan_contract(reuse)).pk)["ok"] is True
 
     def test_slug_queries_dont_grow_with_items(self):
         def queries(count: int) -> int:
@@ -694,10 +684,7 @@ class TestContractBatch(ChangeBatchTestCase):
         )
         Task.objects.filter(pk__in=(self.task.pk, self.task_2.pk)).update(repository=repository)
         items = [{"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}}]
-        message = (
-            "2 tasks of the contract have a repository of another project. Clear these repositories on the contract's page"
-            " in Django admin first."
-        )
+        message = "Tasks of the contract have a repository. Clear it on the contract's page in Django admin first."
         assert self.errors(self.plan_contract(items)) == [(0, "project", [message])]
         Task.objects.update(repository=None)
         batch = self.planned(self.plan_contract(items))

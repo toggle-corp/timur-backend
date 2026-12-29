@@ -116,29 +116,16 @@ class ContractChangeHandler(ArchivableChangeHandler):
     def check_built(self, built: list[BuiltItem]) -> list[BatchError]:
         """
         No two contracts of a project have the same slug, and a contract moves only when none of its tasks has a
-        repository of another project than the new one
+        repository, which belongs to the old project
         """
         errors = check_slugs(built, "project", "project", "Another contract of the project has this slug.")
         moves = self.moves(built)
-        if not moves:
-            return errors
-        kept_repositories = (
-            Task.objects.filter(contract__in=list(moves), repository__isnull=False)
-            .order_by()
-            .values_list("contract_id", "repository__project_id")
-            .annotate(count=models.Count("pk"))
+        with_repository = Task.objects.filter(contract__in=list(moves), repository__isnull=False)
+        message = "Tasks of the contract have a repository. Clear it on the contract's page in Django admin first."
+        errors.extend(
+            BatchError(moves[contract_id].input.index, "project", [message])
+            for contract_id in with_repository.values_list("contract_id", flat=True).distinct()
         )
-        counts: collections.Counter[int] = collections.Counter()
-        for contract_id, project_id, count in kept_repositories:
-            if project_id != typing.cast("Contract", moves[contract_id].instance).project_id:
-                counts[contract_id] += count
-        for contract_id, count in counts.items():
-            tasks, verb = ("1 task", "has") if count == 1 else (f"{count} tasks", "have")
-            message = (
-                f"{tasks} of the contract {verb} a repository of another project. Clear these repositories on the contract's"
-                " page in Django admin first."
-            )
-            errors.append(BatchError(moves[contract_id].input.index, "project", [message]))
         return errors
 
     @typing.override

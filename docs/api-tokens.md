@@ -110,7 +110,7 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage. The context of projects and contracts also needs `context:read` |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
-| `context:read` | Context text of projects and contracts: `ProjectType.stack`, `docsUrl`, `conventions`, `clientRoles`, `risks`, `notes`; `ContractType.scope`, `outOfScope`, `definitionOfDone`, `clientExpectations`, `notes`. Repositories, tech lead, project manager, contract kind, status, dates, contracted hours and changes need only `project:read` |
+| `context:read` | Context text of projects and contracts: `ProjectType.stack`, `docsUrl`, `conventions`, `clientRoles`, `risks`, `notes`; `ContractType.scope`, `outOfScope`, `definitionOfDone`, `clientExpectations`, `notes`. Repositories, tech lead, project manager, Slack channels, contract kind, status, dates, hours and hour changes need only `project:read` |
 | `people_context:read` | Context of people: `context { focusAreas skills growingInto responsibilities notes }` on `UserType` and `me`. Your own always; other people's only with the `user.view_user_context` permission, else `null` |
 
 Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.

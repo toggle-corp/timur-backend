@@ -33,7 +33,7 @@ GROUPS: dict[str, list[str]] = {
     PROJECT_MANAGER: [
         *_model_perms(
             "project",
-            ("client", "contractor", "deadline", "project", "projectrepository", "projectslackchannel"),
+            ("client", "contractor", "deadline", "project", "projectrepository"),
             ALL_ACTIONS,
         ),
         *_model_perms("track", ("contract", "contractchange", "task"), ALL_ACTIONS),

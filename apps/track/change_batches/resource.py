@@ -14,12 +14,9 @@ from .base import Action, BatchError, BuiltItem, ChangeHandler, ItemInput, Resto
 
 def check_slugs(built: list[BuiltItem], parent_key: str, parent_field: str, message: str) -> list[BatchError]:
     """
-    An error on `slug` for each item whose new slug is in use below its parent, by a record or by an earlier item of
-    the batch. Apply deletes first, so the slugs of deleted records are free
+    An error on `slug` for each item whose new slug is in use below its parent, by a record or by an earlier item. A
+    slug that the batch frees counts as in use
     """
-    if not built:
-        return []
-    deleted_ids = {item.input.target_id for item in built if item.after is None}
     slugs = {
         item.input.index: (int(item.after[parent_key]), item.after["slug"])
         for item in built
@@ -29,25 +26,14 @@ def check_slugs(built: list[BuiltItem], parent_key: str, parent_field: str, mess
     }
     if not slugs:
         return []
-    model = type(built[0].instance)
-    used_by = {
-        (parent_id, slug): pk
-        for pk, parent_id, slug in model.objects.filter(
-            **{f"{parent_field}__in": {parent_id for parent_id, _ in slugs.values()}},
-            slug__in={slug for _, slug in slugs.values()},
-        )
-        .exclude(pk__in=deleted_ids)
-        .values_list("pk", parent_field, "slug")
-    }
+    parents, names = zip(*slugs.values(), strict=True)
+    rows = type(built[0].instance).objects.filter(**{f"{parent_field}__in": parents}, slug__in=names)
+    used = set(rows.values_list(parent_field, "slug"))
     errors = []
-    seen = set()
-    for item in built:
-        slug = slugs.get(item.input.index)
-        if slug is None:
-            continue
-        if slug in seen or used_by.get(slug, item.input.target_id) != item.input.target_id:
-            errors.append(BatchError(item.input.index, "slug", [message]))
-        seen.add(slug)
+    for index, slug in slugs.items():
+        if slug in used:
+            errors.append(BatchError(index, "slug", [message]))
+        used.add(slug)
     return errors
 
 

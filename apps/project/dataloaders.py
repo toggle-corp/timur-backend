@@ -10,7 +10,7 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import Client, Contractor, Deadline, Project, ProjectRepository, ProjectSlackChannel
+from .models import Client, Contractor, Deadline, Project, ProjectRepository
 
 if typing.TYPE_CHECKING:
     from .types import (
@@ -18,7 +18,6 @@ if typing.TYPE_CHECKING:
         ContractorType,
         DeadlineType,
         ProjectRepositoryType,
-        ProjectSlackChannelType,
         ProjectType,
     )
 
@@ -50,14 +49,6 @@ def load_deadlines(keys: list[int]) -> list[list["DeadlineType"]]:
 
 def load_repositories(keys: list[int]) -> list[list["ProjectRepositoryType"]]:
     qs = ProjectRepository.objects.filter(project__in=keys).order_by("-is_active", "id")
-    _map = defaultdict(list)
-    for obj in qs:
-        _map[obj.project_id].append(obj)
-    return [_map.get(key, []) for key in keys]
-
-
-def load_slack_channels(keys: list[int]) -> list[list["ProjectSlackChannelType"]]:
-    qs = ProjectSlackChannel.objects.filter(project__in=keys).order_by("purpose")
     _map = defaultdict(list)
     for obj in qs:
         _map[obj.project_id].append(obj)
@@ -102,10 +93,6 @@ class ProjectDataLoader:
     @cached_property
     def load_repositories(self):
         return DataLoader(load_fn=sync_to_async(load_repositories))
-
-    @cached_property
-    def load_slack_channels(self):
-        return DataLoader(load_fn=sync_to_async(load_slack_channels))
 
     @cached_property
     def load_deadline_display_name(self):

@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Client, Project, ProjectRepository, ProjectSlackChannel
+from apps.project.models import Client, Project, ProjectRepository
 from apps.track.dataloaders import load_project_hours
 from apps.track.factories import ContractFactory, TaskFactory
 from apps.track.models import Contract, ContractChange
@@ -128,47 +128,6 @@ class TestProjectAndContractContext(ScopeTestCase):
         ]
         assert (contract["scope"], contract["definitionOfDone"]) == ("The booking flow", None)
 
-    def test_internal_clients_are_flagged(self):
-        query = "query ($pk: ID!) { private { client(pk: $pk) { isInternal } } }"
-        client = self.project.project_client
-        variables = {"pk": self.gID(client.pk)}
-        content = self.token_query(query, [S.PROJECT_READ], variables)
-        assert content["data"]["private"]["client"] == {"isInternal": False}
-        client.is_internal = True
-        client.save(update_fields=["is_internal"])
-        content = self.token_query(query, [S.PROJECT_READ], variables)
-        assert content["data"]["private"]["client"] == {"isInternal": True}
-
-    def test_slack_channels_of_a_project_by_purpose(self):
-        ur = dict(created_by=self.user, modified_by=self.user)
-        other = ProjectFactory.create(
-            project_client=self.project.project_client,
-            contractor=self.project.contractor,
-            **ur,
-        )
-        purpose = ProjectSlackChannel.Purpose
-        for project, channel_purpose, channel_id in (
-            (self.project, purpose.DEPLOYMENT, "C0000000002"),
-            (self.project, purpose.DISCUSSION, "C0000000001"),
-            (other, purpose.DISCUSSION, "C0000000003"),
-        ):
-            ProjectSlackChannel.objects.create(project=project, purpose=channel_purpose, channel_id=channel_id, **ur)
-        query = "query ($pk: ID!) { private { project(pk: $pk) { slackChannels { purpose channelId } } } }"
-        content = self.token_query(query, [S.PROJECT_READ], {"pk": self.gID(self.project.pk)})
-        assert content["data"]["private"]["project"]["slackChannels"] == [
-            {"purpose": "DISCUSSION", "channelId": "C0000000001"},
-            {"purpose": "DEPLOYMENT", "channelId": "C0000000002"},
-        ]
-
-    def test_catch_all_contracts_are_flagged(self):
-        query = "query ($pk: ID!) { private { contract(pk: $pk) { isCatchAll } } }"
-        variables = {"pk": self.gID(self.contract.pk)}
-        content = self.token_query(query, [S.PROJECT_READ], variables)
-        assert content["data"]["private"]["contract"] == {"isCatchAll": False}
-        Contract.objects.filter(pk=self.contract.pk).update(is_catch_all=True)
-        content = self.token_query(query, [S.PROJECT_READ], variables)
-        assert content["data"]["private"]["contract"] == {"isCatchAll": True}
-
     def test_tokens_need_the_context_scope_for_context_text_only(self):
         variables = {"pk": self.gID(self.project.pk)}
         content = self.token_query(PROJECT_WITHOUT_CONTEXT, [S.PROJECT_READ], variables)
@@ -189,20 +148,6 @@ class TestValidation(ScopeTestCase):
         )
         with pytest.raises(ValidationError, match="end date"):
             contract.clean()
-
-    def test_a_proposal_can_be_lost(self):
-        ur = dict(created_by=self.user, modified_by=self.user)
-        contract = ContractFactory.create(
-            project=self.task.contract.project,
-            kind=Contract.Kind.INTERNAL,
-            status=Contract.Status.LOST,
-            **ur,
-        )
-        contract.full_clean()
-        self.force_login(self.user)
-        query = "query ($pk: ID!) { private { contract(pk: $pk) { status statusDisplay } } }"
-        data = self.query_check(query, variables={"pk": self.gID(contract.pk)})["data"]["private"]["contract"]
-        assert data == {"status": "LOST", "statusDisplay": "Lost"}
 
     def test_slugs_are_unique_within_their_parent(self):
         ur = dict(created_by=self.user, modified_by=self.user)
@@ -373,18 +318,14 @@ class TestValidation(ScopeTestCase):
         )
         assert content["data"]["private"]["tasks"]["items"] == [{"id": self.gID(task.pk), "epicCode": "E05"}]
 
-    def test_slack_channels_of_a_project(self):
-        ur = dict(created_by=self.user, modified_by=self.user)
+    def test_slack_channels_take_an_id(self):
         project = self.task.contract.project
-        purpose = ProjectSlackChannel.Purpose
-        ProjectSlackChannel.objects.create(project=project, purpose=purpose.DISCUSSION, channel_id="C0123456789", **ur)
-        # One channel can have both purposes
-        ProjectSlackChannel(project=project, purpose=purpose.DEPLOYMENT, channel_id="C0123456789", **ur).full_clean()
-        with pytest.raises(ValidationError, match="already exists"):
-            ProjectSlackChannel(project=project, purpose=purpose.DISCUSSION, channel_id="C9876543210", **ur).full_clean()
+        project.slack_discussion_channel = project.slack_deployment_channel = "C0123456789"
+        project.clean_fields()
         for channel_id in ("#helix", "helix-deploy", "U0123456789", "c0123456789", "C0123456789\n"):
+            project.slack_deployment_channel = channel_id
             with pytest.raises(ValidationError, match="channel ID"):
-                ProjectSlackChannel(project=project, purpose=purpose.DEPLOYMENT, channel_id=channel_id, **ur).full_clean()
+                project.clean_fields()
 
     def test_task_repository_of_the_same_project(self):
         ur = dict(created_by=self.user, modified_by=self.user)

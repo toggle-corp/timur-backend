@@ -8,7 +8,7 @@ Three groups give users the Django admin pages and API permissions they need wit
 
 | Area | Permissions |
 |---|---|
-| `project.client`, `contractor`, `deadline`, `project`, `projectrepository`, `projectslackchannel` | add, change, delete, view |
+| `project.client`, `contractor`, `deadline`, `project`, `projectrepository` | add, change, delete, view |
 | `track.contract`, `contractchange` (hour changes), `task`; `common.event` | add, change, delete, view |
 | `track.timeentry` | add, change, view |
 | Change batches through the API | `track.manage_all_time_entries`, `track.manage_tasks`, `track.manage_contracts`, `project.manage_projects`, `project.manage_deadlines`, `common.manage_events`, `standup.manage_quotes` |

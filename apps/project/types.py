@@ -11,7 +11,7 @@ from utils.common import get_queryset_for_model
 from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import string_field
 
-from .models import Client, Contractor, Deadline, Project, ProjectRepository, ProjectSlackChannel
+from .models import Client, Contractor, Deadline, Project, ProjectRepository
 
 CONTEXT = field_scope(ApiTokenScope.CONTEXT_READ)
 
@@ -97,21 +97,6 @@ class ProjectRepositoryType(UserResourceTypeMixin):
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
-@strawberry_django.type(ProjectSlackChannel)
-class ProjectSlackChannelType(UserResourceTypeMixin):
-    id: strawberry.ID
-    project_id: strawberry.ID
-
-    channel_id = string_field(ProjectSlackChannel.channel_id)
-    purpose = enum_field(ProjectSlackChannel.purpose)
-    purpose_display = enum_display_field(ProjectSlackChannel.purpose)
-
-    @staticmethod
-    def get_queryset(_, queryset: models.QuerySet | None, info: Info):
-        return get_queryset_for_model(ProjectSlackChannel, queryset)
-
-
-@type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Project)
 class ProjectType(UserResourceTypeMixin):
     id: strawberry.ID
@@ -127,6 +112,8 @@ class ProjectType(UserResourceTypeMixin):
     short_name = string_field(Project.short_name)
     slug = string_field(Project.slug)
     description = string_field(Project.description)
+    slack_discussion_channel = string_field(Project.slack_discussion_channel)
+    slack_deployment_channel = string_field(Project.slack_deployment_channel)
 
     stack = string_field(Project.stack, metadata=CONTEXT)
     docs_url = string_field(Project.docs_url, metadata=CONTEXT)
@@ -173,7 +160,3 @@ class ProjectType(UserResourceTypeMixin):
     @strawberry_django.field(description="Repositories of the project, active ones first")
     async def repositories(self, root: strawberry.Parent[Project], info: Info) -> list[ProjectRepositoryType]:
         return await info.context.dl.project.load_repositories.load(root.id)
-
-    @strawberry_django.field(description="Slack channels of the project, at most one for each purpose")
-    async def slack_channels(self, root: strawberry.Parent[Project], info: Info) -> list[ProjectSlackChannelType]:
-        return await info.context.dl.project.load_slack_channels.load(root.id)

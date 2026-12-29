@@ -255,6 +255,38 @@ class TaskBatchUpdateSerializer(BatchSerializerMixin):
             "epic_code": EPIC_CODE_KWARGS,
         }
 
+    @typing.override
+    def validate(self, attrs: dict) -> dict:
+        """
+        A task that moves to another project loses its repository, which belongs to the old one
+        """
+        task = typing.cast("Task | None", self.instance)
+        repository = task.repository if task else None
+        if repository and "contract" in attrs and attrs["contract"].project_id != repository.project_id:
+            attrs["repository"] = None
+        return attrs
+
+
+# What a batch can set on a contract, on create and on update
+CONTRACT_FIELDS = (
+    "name",
+    "project",
+    "description",
+    "total_estimated_hours",
+    "actual_hours",
+    "slug",
+    "kind",
+    "status",
+    "start_date",
+    "end_date",
+    "is_catch_all",
+    "scope",
+    "out_of_scope",
+    "definition_of_done",
+    "client_expectations",
+    "notes",
+)
+
 
 class ContractBatchCreateSerializer(BatchSerializerMixin):
     """
@@ -265,25 +297,7 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
 
     class Meta:  # type: ignore[reportIncompatibleVariab]
         model = Contract
-        fields = (
-            "name",
-            "project",
-            "description",
-            "total_estimated_hours",
-            "actual_hours",
-            "slug",
-            "kind",
-            "status",
-            "start_date",
-            "end_date",
-            "is_catch_all",
-            "scope",
-            "out_of_scope",
-            "definition_of_done",
-            "client_expectations",
-            "notes",
-            "client_id",
-        )
+        fields = (*CONTRACT_FIELDS, "client_id")
         extra_kwargs = {
             "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
             "actual_hours": ESTIMATED_HOURS_KWARGS,
@@ -317,25 +331,7 @@ class ContractBatchUpdateSerializer(BatchSerializerMixin):
 
     class Meta:  # type: ignore[reportIncompatibleVariab]
         model = Contract
-        fields = (
-            "id",
-            "name",
-            "project",
-            "description",
-            "total_estimated_hours",
-            "actual_hours",
-            "slug",
-            "kind",
-            "status",
-            "start_date",
-            "end_date",
-            "is_catch_all",
-            "scope",
-            "out_of_scope",
-            "definition_of_done",
-            "client_expectations",
-            "notes",
-        )
+        fields = ("id", *CONTRACT_FIELDS)
         extra_kwargs = {
             "name": {"required": False},
             "project": {"required": False},
@@ -364,6 +360,8 @@ class ProjectBatchUpdateSerializer(BatchSerializerMixin):
             "project_client",
             "tech_lead",
             "project_manager",
+            "slack_discussion_channel",
+            "slack_deployment_channel",
             "stack",
             "docs_url",
             "conventions",

@@ -24,7 +24,6 @@ class Contract(UserResource):
         TIME_AND_MATERIALS = 1, _("Time and materials")
         FIXED_PRICE = 2, _("Fixed price")
         RETAINER = 3, _("Retainer")
-        INTERNAL = 4, _("Internal")
 
     class Status(models.IntegerChoices):
         PROPOSED = 1, _("Proposed")

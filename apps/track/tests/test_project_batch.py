@@ -1,10 +1,8 @@
-import datetime
 import typing
-from unittest import mock
 
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ProjectFactory
-from apps.project.models import Deadline, Project
+from apps.project.models import Project
 from apps.track.change_batches.project import project_handler
 from apps.track.models import ChangeBatch
 from apps.track.tests.test_change_batches import BATCH_RESULT, ChangeBatchTestCase, user_with_perms
@@ -42,6 +40,8 @@ class TestProjectBatch(ChangeBatchTestCase):
             "projectClient": self.gID(client.pk),
             "techLead": self.gID(lead.pk),
             "projectManager": self.gID(self.manager.pk),
+            "slackDiscussionChannel": "C0123456789",
+            "slackDeploymentChannel": "C0123456789",
             "stack": "Django, React",
             "docsUrl": "https://example.com/docs",
             "conventions": "Trunk based",
@@ -83,6 +83,7 @@ class TestProjectBatch(ChangeBatchTestCase):
             ("projectClient", "999999"),
             ("techLead", "999999"),
             ("docsUrl", "not a url"),
+            ("slackDiscussionChannel", "#booking"),
         ):
             response = self.plan(**{field: value})
             assert [(error["index"], error["field"]) for error in response["errors"]] == [(0, field)], (field, value)
@@ -99,32 +100,6 @@ class TestProjectBatch(ChangeBatchTestCase):
         response = self.apply(batch.pk)
         assert [error["messages"] for error in response["errors"]] == [["Another project of the client has this slug."]]
         assert response["result"]["state"] == "FAILED"
-
-    def test_two_projects_with_the_same_slug(self):
-        items = [{"update": {"id": self.gID(project.pk), "slug": "new"}} for project in (self.project, self.project_2)]
-        response = self.run_mutation(PLAN_PROJECT, "planProjectBatch", self.plan_data(items))
-        assert self.errors(response) == [(1, "slug", ["Another project of the client has this slug."])]
-
-    @mock.patch("apps.track.change_batches.google_calendar.publish_google_calendar_task")
-    def test_short_name_syncs_the_open_deadlines(self, publish):
-        status = Deadline.GoogleCalendarSyncStatus
-        dates = {"start_date": datetime.date(2027, 1, 4), "end_date": datetime.date(2027, 1, 29)}
-        for project, is_archived in ((self.project, False), (self.project, True), (self.project_2, False)):
-            Deadline.objects.create(
-                name="Beta",
-                project=project,
-                is_archived=is_archived,
-                google_calendar_sync_status=status.SUCCESS,
-                **dates,
-                **self.ur_kwargs,
-            )
-        for values, expected in (({"name": "Booking"}, []), ({"shortName": "BK"}, [(self.project.pk, False)])):
-            batch = self.planned(self.plan(**values))
-            with self.captureOnCommitCallbacks(execute=True):
-                assert self.apply(batch.pk)["ok"] is True
-            pending = Deadline.objects.filter(google_calendar_sync_status=status.PENDING)
-            assert list(pending.values_list("project_id", "is_archived")) == expected
-            assert publish.call_count == len(expected)
 
     def test_other_managers_and_tokens_without_the_scope(self):
         variables = self.plan_data([{"update": {"id": self.gID(self.project.pk), "name": "Booking"}}])

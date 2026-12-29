@@ -15,7 +15,7 @@ from apps.common.factories import EventFactory
 from apps.common.models import Event
 from apps.project import admin as project_admin
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Deadline, ProjectRepository, ProjectSlackChannel
+from apps.project.models import Deadline, ProjectRepository
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
 from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 from apps.user.factories import UserFactory, group_member
@@ -530,17 +530,6 @@ class TestChangeBatchAdminKinds(TestCase):
         assert self.inline_kinds(superuser, contract_batch) == [ChangeBatch.Kind.CONTRACT, ChangeBatch.Kind.DEADLINE]
 
 
-def form_data(response) -> dict:
-    """
-    POST data of an admin change form and its inlines with the shown values
-    """
-    forms = [response.context["adminform"].form]
-    for inline in response.context["inline_admin_formsets"]:
-        forms.extend([inline.formset.management_form, *inline.formset.forms])
-    values = {field.html_name: field.value() for form in forms for field in form}
-    return {name: value for name, value in values.items() if value is not None and value is not False}
-
-
 class TestTaskRepositoryAdmin(TestCase):
     @typing.override
     def setUp(self):
@@ -571,20 +560,15 @@ class TestTaskRepositoryAdmin(TestCase):
         assert response.status_code == 200
         return sum("project_projectrepository" in query["sql"] for query in queries.captured_queries)
 
-    def test_slack_channels_of_a_project_swap_their_purposes(self):
-        project, purpose = self.contract.project, ProjectSlackChannel.Purpose
-        for value, channel_id in ((purpose.DISCUSSION, "C0123456789"), (purpose.DEPLOYMENT, "C1123456789")):
-            ProjectSlackChannel.objects.create(project=project, purpose=value, channel_id=channel_id, **self.ur)
-        url = reverse("admin:project_project_change", args=[project.pk])
-        data = {name: value for name, value in form_data(self.client.get(url)).items() if not name.startswith("logo")}
-        data["slack_channels-0-purpose"], data["slack_channels-1-purpose"] = purpose.DEPLOYMENT, purpose.DISCUSSION
-        assert self.client.post(url, data).status_code == 302
-        assert project.slack_channels.get(purpose=purpose.DEPLOYMENT).channel_id == "C0123456789"
-
     def test_contract_with_many_tasks_is_saved(self):
         TaskFactory.create_batch(200, contract=self.contract, **self.ur)
         url = reverse("admin:track_contract_change", args=[self.contract.pk])
-        data = form_data(self.client.get(url))
+        response = self.client.get(url)
+        forms = [response.context["adminform"].form]
+        for inline in response.context["inline_admin_formsets"]:
+            forms.extend([inline.formset.management_form, *inline.formset.forms])
+        values = {field.html_name: field.value() for form in forms for field in form}
+        data = {name: value for name, value in values.items() if value is not None and value is not False}
         assert self.client.post(url, {**data, "name": "Renamed"}).status_code == 302
         self.contract.refresh_from_db()
         assert self.contract.name == "Renamed"

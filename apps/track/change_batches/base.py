@@ -647,8 +647,7 @@ class ChangeHandler:
         if item.action == Action.UPDATE:
             assert item.before is not None
             assert item.after is not None
-            # A batch planned before a field existed lacks its key. `is_stale` reports it
-            changed = [key for key in self.input_fields if item.after.get(key) != item.before.get(key)]
+            changed = [key for key in self.input_fields if item.after[key] != item.before[key]]
             return ItemInput(
                 index=item.index,
                 action=item.action,

@@ -1,22 +1,17 @@
 """
 Bulk changes to projects, for users who can manage projects. Only updates: projects are created, archived and deleted
-in Django admin, and so are their repositories and Slack channels.
+in Django admin, and so are their repositories.
 """
 
-import functools
 import typing
 
-from django.db import transaction
-
 from apps.api_token.scopes import ApiTokenScope
-from apps.project.models import MANAGE_PROJECTS_PERM, Deadline, Project
-from apps.track.models import ChangeBatch, ChangeBatchItem
+from apps.project.models import MANAGE_PROJECTS_PERM, Project
+from apps.track.models import ChangeBatch
 from apps.track.permissions import PROJECT_PERMISSION_MESSAGE
 from apps.track.serializers import ProjectBatchUpdateSerializer
-from apps.user.models import User
 
 from .base import Action, BatchError, BuiltItem, register
-from .google_calendar import queue_google_calendar_sync
 from .resource import UserResourceChangeHandler, check_slugs
 
 
@@ -38,6 +33,8 @@ class ProjectChangeHandler(UserResourceChangeHandler):
         "projectClient": "project_client",
         "techLead": "tech_lead",
         "projectManager": "project_manager",
+        "slackDiscussionChannel": "slack_discussion_channel",
+        "slackDeploymentChannel": "slack_deployment_channel",
         "stack": "stack",
         "docsUrl": "docs_url",
         "conventions": "conventions",
@@ -65,26 +62,6 @@ class ProjectChangeHandler(UserResourceChangeHandler):
     @typing.override
     def check_built(self, built: list[BuiltItem]) -> list[BatchError]:
         return check_slugs(built, "projectClient", "project_client", "Another project of the client has this slug.")
-
-    @typing.override
-    def write(self, built: list[BuiltItem], items: list[ChangeBatchItem], actor: User):
-        """
-        The Google Calendar events of deadlines have the short name of the project in their title, so a new short name
-        syncs the project's deadlines
-        """
-        super().write(built, items, actor)
-        renamed = [
-            item.instance.pk
-            for item in built
-            if item.before and item.after and item.before["shortName"] != item.after["shortName"]
-        ]
-        deadlines = Deadline.objects.filter(project__in=renamed, is_archived=False)
-        deadline_ids = list(deadlines.order_by("pk").values_list("pk", flat=True)) if renamed else []
-        if deadline_ids:
-            Deadline.objects.filter(pk__in=deadline_ids).update(
-                google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.PENDING,
-            )
-            transaction.on_commit(functools.partial(queue_google_calendar_sync, Deadline._meta.label, deadline_ids))
 
 
 project_handler = register(ProjectChangeHandler())

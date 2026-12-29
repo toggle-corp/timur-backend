@@ -17,6 +17,12 @@ MANAGE_PROJECTS_PERM = "project.manage_projects"
 validate_slug = RegexValidator(r"^[a-z0-9]+\Z", _("Use lower case letters and digits only."))
 SLUG_HELP = _("Part of the scoping folder and the GitHub label of its contracts: changing it means renaming both.")
 
+validate_slack_channel = RegexValidator(
+    r"^[CG][A-Z0-9]{8,}\Z",
+    _("Use the channel ID, such as C0123456789, not its name."),
+)
+SLACK_CHANNEL_HELP = _("Channel ID, at the bottom of the channel's details in Slack.")
+
 
 class Client(UserResource):
     name = models.CharField(max_length=225)
@@ -97,6 +103,21 @@ class Project(UserResource):
         related_name="managed_projects",
     )
 
+    slack_discussion_channel = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        validators=[validate_slack_channel],
+        help_text=SLACK_CHANNEL_HELP,
+    )
+    slack_deployment_channel = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        validators=[validate_slack_channel],
+        help_text=SLACK_CHANNEL_HELP,
+    )
+
     # Context for people and agents working on the project
     stack = models.TextField(blank=True, help_text=_("Languages, frameworks, services and infrastructure."))
     docs_url = models.URLField(blank=True, max_length=500, help_text=_("Where the project's documentation lives."))
@@ -148,48 +169,12 @@ class ProjectRepository(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         constraints = [
-            # Deferred, so one save can swap the values of two rows
-            models.UniqueConstraint(  # type: ignore[reportCallIssue]
-                fields=("project", "url"),
-                name="project_repository_unique_url",
-                deferrable=models.Deferrable.DEFERRED,  # type: ignore[reportArgumentType]
-            ),
+            models.UniqueConstraint(fields=("project", "url"), name="project_repository_unique_url"),
         ]
 
     @typing.override
     def __str__(self):
         return self.url
-
-
-class ProjectSlackChannel(UserResource):
-    class Purpose(models.IntegerChoices):
-        DISCUSSION = 1, _("Discussion")
-        DEPLOYMENT = 2, _("Deployment")
-
-    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="slack_channels")
-    purpose = models.PositiveSmallIntegerField(choices=Purpose.choices)
-    channel_id = models.CharField(
-        _("Channel ID"),
-        max_length=20,
-        validators=[RegexValidator(r"^[CG][A-Z0-9]{8,}\Z", _("Use the channel ID, such as C0123456789, not its name."))],
-        help_text=_("At the bottom of the channel's details in Slack. One channel can have both purposes."),
-    )
-
-    project_id: int
-
-    class Meta:  # type: ignore [reportIncompatibleVariableOverride]
-        constraints = [
-            # Deferred, so one save can swap the values of two rows
-            models.UniqueConstraint(  # type: ignore[reportCallIssue]
-                fields=("project", "purpose"),
-                name="project_slack_channel_unique_purpose",
-                deferrable=models.Deferrable.DEFERRED,  # type: ignore[reportArgumentType]
-            ),
-        ]
-
-    @typing.override
-    def __str__(self):
-        return self.channel_id
 
 
 class Deadline(UserResource):

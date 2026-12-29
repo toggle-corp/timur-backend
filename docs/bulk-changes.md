@@ -36,25 +36,12 @@ Each kind has its own permission and token scope:
 | `EVENT` | `common.manage_events` | `event:write` | `planEventBatch` |
 | `QUOTE` | `standup.manage_quotes` | `quote:write` | `planQuoteBatch` |
 
-- The Project Manager group has all seven permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
+- The Project Manager group has all of these permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
 - The permissions cover every user and project. A time entry batch may include the manager's own entries.
 - `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope. `applyChangeBatch` checks the same for the kind of each follow-on item: applying a contract batch that moves deadlines also needs `project.manage_deadlines` and `deadline:write`.
-- `changeBatches` and `changeBatchItems` need at least one of the seven permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
+- `changeBatches` and `changeBatchItems` need at least one of the permissions above and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
 - Session requests work for every operation below when the user has the permission.
-- Scopes:
-
-  | Scope | Grants |
-  |---|---|
-  | `time_entry:read` | `timeEntries`. Includes `my_time_entry:read` |
-  | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` and `my_time_entry:read` |
-  | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
-  | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
-  | `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` |
-  | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
-  | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
-  | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
-  | `change_audit:read` | `changeBatches`, `changeBatchItems` |
-
+- Scopes: see [api-tokens.md](api-tokens.md#scopes). Each kind has a write scope, and `change_audit:read` reads the record.
 - Nested fields need their own scopes, as everywhere else: `task { name }` needs `project:read`, `user { displayName }` and `actor { displayName }` need `user:read`.
 - A token for a script that reads and changes time entries: `time_entry:write`, plus `project:read` / `user:read` if it reads task or user names. For tasks: `task:write`, which also reads tasks, contracts and projects. Restoring needs the same scope as deleting, plus `change_audit:read` to list the delete items.
 
@@ -299,8 +286,8 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
 - `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines) and the other fields. `clientId` can't change.
 - Other fields: `description`, `totalEstimatedHours`, `actualHours`, `slug`, `kind`, `status`, `startDate`, `endDate`, `isCatchAll`, `scope`, `outOfScope`, `definitionOfDone`, `clientExpectations` and `notes`. `null` clears the hours, `slug`, `kind`, `status` and the dates. An empty string clears the texts.
 - `actualHours` are the hours of the signed contract. Hours that move between contracts are hour changes, which are added in Django admin: `adjustedHours` is calculated from both and can't be set. Hours are between 0 and 1000000.
-- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label. Items can't swap slugs, or take one that another item clears: use two batches. The slug of a contract that the batch deletes is free.
-- A contract can't move to another project while its tasks have repositories of the old one. Clear the repositories on the contract's page in Django admin first.
+- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label. A slug that a batch frees can be used again in the next batch, not in the same one.
+- A contract can't move to another project while its tasks have repositories, which belong to the old one. Clear them on the contract's page in Django admin first.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
 
@@ -337,11 +324,11 @@ mutation PlanProjectBatch($data: ProjectBatchPlanInput!) {
 }
 ```
 
-- `update` is the only action: the project `id` plus the fields to change. Projects are created, archived and deleted in Django admin, and so are their repositories and Slack channels.
-- Fields: `name`, `shortName`, `slug`, `description`, `projectClient`, `techLead`, `projectManager`, `stack`, `docsUrl`, `conventions`, `clientRoles`, `risks` and `notes`.
-- `null` clears `slug`, `techLead` and `projectManager`. An empty string clears the texts and `docsUrl`.
-- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both. Items can't swap slugs, or take one that another item clears: use two batches.
-- A new `shortName` also syncs the project's open deadlines with Google Calendar, as it is in the title of their events.
+- `update` is the only action: the project `id` plus the fields to change. Projects are created, archived and deleted in Django admin, and so are their repositories.
+- Fields: `name`, `shortName`, `slug`, `description`, `projectClient`, `techLead`, `projectManager`, `slackDiscussionChannel`, `slackDeploymentChannel`, `stack`, `docsUrl`, `conventions`, `clientRoles`, `risks` and `notes`.
+- `null` clears `slug`, `techLead`, `projectManager` and the Slack channels. An empty string clears the texts and `docsUrl`.
+- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both. A slug that a batch frees can be used again in the next batch, not in the same one.
+- `slackDiscussionChannel` and `slackDeploymentChannel` take the ID of a channel, such as `C0123456789`, not its name.
 
 #### Deadlines
 
@@ -682,7 +669,7 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
 | `Another project of the client has this slug.` / `Another contract of the project has this slug.` | The `slug` is in use, also after a change of the client or project, or a restore, or twice in the batch |
-| `2 tasks of the contract have a repository of another project. Clear these repositories on the contract's page in Django admin first.` (field `project`) | A contract move with tasks that have a repository |
+| `Tasks of the contract have a repository. Clear it on the contract's page in Django admin first.` (field `project`) | A contract move with tasks that have a repository |
 | `The end date can't be before the start date.` | Contract dates |
 | `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |

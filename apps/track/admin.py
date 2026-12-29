@@ -74,15 +74,11 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     autocomplete_fields = ("project",)
     list_display = ("name", "created_by", "get_project", "kind", "status", "start_date", "end_date", "is_archived")
     inlines = [HoursMovedInInline, HoursMovedOutInline, ContractTaskInline]
-    readonly_fields = ("adjusted_hours",)
+    readonly_fields = ("adjusted_hours", "get_scoping_folder")
 
     @admin.display(description="Adjusted hours")
     def adjusted_hours(self, obj: Contract) -> float | None:
         return load_adjusted_hours([obj.pk])[0]
-
-    @typing.override
-    def get_readonly_fields(self, *args, **kwargs):
-        return [*super().get_readonly_fields(*args, **kwargs), "get_scoping_folder"]  # type: ignore[reportAttributeAccessIssue]
 
     @admin.display(description="Scoping folder")
     def get_scoping_folder(self, obj):

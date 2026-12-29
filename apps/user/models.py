@@ -36,16 +36,16 @@ class User(AbstractUser):
     display_picture = models.URLField(null=True, blank=True)
     department = models.PositiveSmallIntegerField(choices=Department.choices, null=True, blank=True)
     joined_on = models.DateField(
-        _("Joined at"),
+        _("First working day"),
         null=True,
         blank=True,
-        help_text=_("First working day. The account's own date joined is when the account was made."),
+        help_text=_("The account's own date joined is when the account was made."),
     )
     left_on = models.DateField(
-        _("Left at"),
+        _("Last working day"),
         null=True,
         blank=True,
-        help_text=_("Last working day of a person who left"),
+        help_text=_("Only for people who left"),
     )
     birthday = models.DateField(
         null=True,

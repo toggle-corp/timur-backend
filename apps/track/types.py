@@ -65,7 +65,9 @@ class ContractType(UserResourceTypeMixin):
     client_id: strawberry.ID
     start_date: strawberry.auto
     end_date: strawberry.auto
-    actual_hours: strawberry.auto
+    actual_hours: float | None = strawberry_django.field(
+        description="Hours in the signed contract, not the hours worked",
+    )
     is_catch_all: strawberry.auto
 
     name = string_field(Contract.name)
