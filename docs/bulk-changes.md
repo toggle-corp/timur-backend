@@ -287,15 +287,18 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
     "reason": "Open the 2027 support contract and close the 2026 one",
     "items": [
       {"create": {"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}},
-      {"update": {"id": "7", "project": "4", "totalEstimatedHours": 120}},
+      {"update": {"id": "7", "project": "4", "kind": "FIXED_PRICE", "status": "ACTIVE", "startDate": "2026-07-01", "endDate": "2026-12-31", "actualHours": 120}},
       {"archive": {"id": "5"}}
     ]
   }
 }
 ```
 
-- `create`: `name`, `project` and `clientId` are required. `description` and `totalEstimatedHours` are optional. `totalEstimatedHours` is between 0 and 1000000.
-- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines), `description` and `totalEstimatedHours` (`null` clears it). `clientId` can't change.
+- `create`: `name`, `project` and `clientId` are required. The other fields are optional.
+- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines) and the other fields. `clientId` can't change.
+- Other fields: `description`, `totalEstimatedHours`, `actualHours`, `slug`, `kind`, `status`, `startDate`, `endDate`, `isCatchAll`, `scope`, `outOfScope`, `definitionOfDone`, `clientExpectations` and `notes`. `null` clears the hours, `slug`, `kind`, `status` and the dates. An empty string clears the texts.
+- `actualHours` are the hours of the signed contract. Hours that move between contracts are hour changes, which are added in Django admin: `adjustedHours` is calculated from both and can't be set. Hours are between 0 and 1000000.
+- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
 
@@ -457,7 +460,7 @@ A `restore` item re-creates a record that a delete item of an applied batch remo
 - The restore item has `targetId` set to the restored id, `restoresItemId` set to the delete item, and `after` set to the restored values. The delete item then shows the restore item as `restoredByItemId`.
 - A creator who no longer exists is replaced by the user who applies the batch.
 - Deletes applied before restores existed stored fewer values. Restoring one of them sets `createdBy` to the user who plans the restore, `createdAt` to the planning time, and a new `clientId` when the delete item has none. The restore item's `after` shows these values, and apply uses them.
-- Contracts also keep their slug, kind, status, dates, actual hours, catch-all flag and context text, and tasks their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`; the same goes for moving a contract to another project). A task comes back without its repository when that was deleted, or is not of the contract's project.
+- Tasks also keep their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`). A task comes back without its repository when that was deleted, or is not of the contract's project.
 - Events and deadlines come back without their Google Calendar event id: the sync inserts their event again, and gets the deleted event back when it had the row's own event id (see [Google Calendar](#google-calendar)).
 
 To list the deletes that can still be restored:
@@ -518,7 +521,7 @@ Task:
 Contract:
 
 ```json
-{"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400.0, "isArchived": false, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}
+{"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400.0, "actualHours": 420.0, "slug": "support2027", "kind": "RETAINER", "status": "ACTIVE", "startDate": "2027-01-01", "endDate": "2027-12-31", "isCatchAll": false, "scope": "", "outOfScope": "", "definitionOfDone": "", "clientExpectations": "", "notes": "", "isArchived": false, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}
 ```
 
 Deadline:
@@ -671,7 +674,8 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
-| `Another project of the client has this slug.` | `slug` or `projectClient` of a project update |
+| `Another project of the client has this slug.` / `Another contract of the project has this slug.` | The `slug` is in use, also after a change of the client or project, or a restore |
+| `The end date can't be before the start date.` | Contract dates |
 | `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |

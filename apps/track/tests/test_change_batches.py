@@ -587,6 +587,59 @@ class TestContractBatch(ChangeBatchTestCase):
         super().setUp()
         self.force_login(self.contract_manager)
 
+    def test_contract_details(self):
+        """
+        A create and an update set every detail of a contract, and an update clears them
+        """
+        details = {
+            "actualHours": 120.5,
+            "slug": "app2026",
+            "kind": "FIXED_PRICE",
+            "status": "ACTIVE",
+            "startDate": "2026-07-01",
+            "endDate": "2026-12-31",
+            "isCatchAll": True,
+            "scope": "Booking app",
+            "outOfScope": "Payments",
+            "definitionOfDone": "Live",
+            "clientExpectations": "Weekly calls",
+            "notes": "Renewed yearly",
+        }
+        create_item = self.create_contract_item(**{**details, "slug": "app2027"})
+        update = {"id": self.gID(self.contract.pk), **details}
+        batch = self.planned(self.plan_contract([create_item, {"update": update}]))
+        assert self.apply(batch.pk)["ok"] is True
+        self.contract.refresh_from_db()
+        assert details.items() <= contract_handler.snapshot(self.contract).items()
+        created = Contract.objects.get(client_id=create_item["create"]["clientId"])
+        assert {**details, "slug": "app2027"}.items() <= contract_handler.snapshot(created).items()
+
+        texts = ("scope", "outOfScope", "definitionOfDone", "clientExpectations", "notes")
+        cleared = {key: "" if key in texts else None for key in details if key != "isCatchAll"}
+        batch = self.planned(self.plan_contract([{"update": {"id": self.gID(self.contract.pk), **cleared}}]))
+        assert self.apply(batch.pk)["ok"] is True
+        self.contract.refresh_from_db()
+        assert {**cleared, "isCatchAll": True}.items() <= contract_handler.snapshot(self.contract).items()
+
+    def test_invalid_contract_details(self):
+        Contract.objects.filter(pk=self.contract.pk).update(slug="app2026", start_date="2026-07-01")
+        response = self.plan_contract(
+            [
+                self.create_contract_item(slug="app2026", project=self.gID(self.contract.project_id)),
+                self.create_contract_item(slug="with-hyphen"),
+                self.create_contract_item(slug=""),
+                self.create_contract_item(actualHours=-1),
+                {"update": {"id": self.gID(self.contract.pk), "endDate": "2026-06-30"}},
+            ],
+        )
+        assert [(error["index"], error["field"]) for error in response["errors"]] == [
+            (0, "slug"),
+            (1, "slug"),
+            (2, "slug"),
+            (3, "actualHours"),
+            (4, "endDate"),
+        ]
+
     def test_plan_stores_before_and_after(self):
         create_item = self.create_contract_item(description="Second year", totalEstimatedHours=120)
         client_id = create_item["create"]["clientId"]
@@ -616,6 +669,18 @@ class TestContractBatch(ChangeBatchTestCase):
                     "project": str(self.project.pk),
                     "description": "Second year",
                     "totalEstimatedHours": 120,
+                    "actualHours": None,
+                    "slug": None,
+                    "kind": None,
+                    "status": None,
+                    "startDate": None,
+                    "endDate": None,
+                    "isCatchAll": False,
+                    "scope": "",
+                    "outOfScope": "",
+                    "definitionOfDone": "",
+                    "clientExpectations": "",
+                    "notes": "",
                     "isArchived": False,
                     "clientId": client_id,
                 },

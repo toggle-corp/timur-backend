@@ -525,11 +525,8 @@ class TestRestoreKeepsEveryField(RestoreTestCase):
     def test_contract_deleted_before_the_fields_were_kept(self):
         contract = self.full_contract()
         delete_item = self.delete_item(self.applied(self.plan_contract([{"delete": self.target(contract)}])))
-        delete_item.before = {
-            **contract_handler.snapshot(contract),
-            "createdBy": str(self.owner.pk),
-            "createdAt": contract.created_at.isoformat(),
-        }
+        kept = {"name", "project", "description", "totalEstimatedHours", "isArchived", "clientId", "createdBy", "createdAt"}
+        delete_item.before = {key: value for key, value in delete_item.before.items() if key in kept}
         delete_item.save()
         self.applied(self.plan_contract([self.restore(delete_item)]))
         restored = Contract.objects.get(pk=contract.pk)

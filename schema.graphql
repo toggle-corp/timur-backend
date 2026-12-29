@@ -474,6 +474,18 @@ input ContractBatchCreateInput {
   clientId: ID!
   description: String
   totalEstimatedHours: Float
+  actualHours: Float
+  slug: String
+  kind: ContractKindEnum
+  status: ContractStatusEnum
+  startDate: Date
+  endDate: Date
+  isCatchAll: Boolean
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
 }
 
 """
@@ -504,6 +516,18 @@ input ContractBatchUpdateInput {
   project: ID
   description: String
   totalEstimatedHours: Float
+  actualHours: Float
+  slug: String
+  kind: ContractKindEnum
+  status: ContractStatusEnum
+  startDate: Date
+  endDate: Date
+  isCatchAll: Boolean
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
 }
 
 type ContractChangeType implements UserResourceTypeMixin {

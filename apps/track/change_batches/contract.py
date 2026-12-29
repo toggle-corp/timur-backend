@@ -7,7 +7,6 @@ of deadline batches.
 """
 
 import collections
-import datetime
 import typing
 
 from django.db import models
@@ -33,25 +32,12 @@ from .base import (
     BuiltItem,
     FollowOnItem,
     ItemInput,
-    RestoreSources,
     register,
 )
 from .deadline import deadline_handler
 from .dependents import Dependents, merge_dependents
 
-# Fields that a batch item can't set and a restore keeps as they are: snapshot key -> model field
-RESTORE_FIELDS = {
-    "slug": "slug",
-    "actualHours": "actual_hours",
-    "isCatchAll": "is_catch_all",
-    "scope": "scope",
-    "outOfScope": "out_of_scope",
-    "definitionOfDone": "definition_of_done",
-    "clientExpectations": "client_expectations",
-    "notes": "notes",
-}
-RESTORE_ENUM_FIELDS = {"kind": Contract.Kind, "status": Contract.Status}
-RESTORE_DATE_FIELDS = {"startDate": "start_date", "endDate": "end_date"}
+ENUM_FIELDS: dict[str, type[Contract.Kind] | type[Contract.Status]] = {"kind": Contract.Kind, "status": Contract.Status}
 
 
 def _deadlines_label(count: int) -> str:
@@ -73,6 +59,18 @@ class ContractChangeHandler(ArchivableChangeHandler):
         "project": "project",
         "description": "description",
         "totalEstimatedHours": "total_estimated_hours",
+        "actualHours": "actual_hours",
+        "slug": "slug",
+        "kind": "kind",
+        "status": "status",
+        "startDate": "start_date",
+        "endDate": "end_date",
+        "isCatchAll": "is_catch_all",
+        "scope": "scope",
+        "outOfScope": "out_of_scope",
+        "definitionOfDone": "definition_of_done",
+        "clientExpectations": "client_expectations",
+        "notes": "notes",
         "clientId": "client_id",
     }
     # The serializer checks these, and the batch sets the users on apply
@@ -88,51 +86,38 @@ class ContractChangeHandler(ArchivableChangeHandler):
             "project": str(instance.project_id),
             "description": instance.description,
             "totalEstimatedHours": instance.total_estimated_hours,
+            "actualHours": instance.actual_hours,
+            "slug": instance.slug,
+            "kind": Contract.Kind(instance.kind).name if instance.kind is not None else None,
+            "status": Contract.Status(instance.status).name if instance.status is not None else None,
+            "startDate": instance.start_date.isoformat() if instance.start_date is not None else None,
+            "endDate": instance.end_date.isoformat() if instance.end_date is not None else None,
+            "isCatchAll": instance.is_catch_all,
+            "scope": instance.scope,
+            "outOfScope": instance.out_of_scope,
+            "definitionOfDone": instance.definition_of_done,
+            "clientExpectations": instance.client_expectations,
+            "notes": instance.notes,
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
 
     @typing.override
-    def restore_snapshot(self, instance: Contract) -> dict:
-        values = super().restore_snapshot(instance)
-        values.update({key: getattr(instance, field) for key, field in RESTORE_FIELDS.items()})
-        for field, enum in RESTORE_ENUM_FIELDS.items():
-            value = getattr(instance, field)
-            values[field] = enum(value).name if value is not None else None
-        for key, field in RESTORE_DATE_FIELDS.items():
-            value = getattr(instance, field)
-            values[key] = value.isoformat() if value is not None else None
-        return values
-
-    @typing.override
-    def prepare_restore(self, item: ItemInput, instance: Contract, values: dict, sources: RestoreSources, actor: User):
-        """
-        Delete items stored before these fields were kept lack them, and the restored contract gets the defaults
-        """
-        super().prepare_restore(item, instance, values, sources, actor)
-        for key, field in RESTORE_FIELDS.items():
-            if key in values:
-                setattr(instance, field, values[key])
-        for field, enum in RESTORE_ENUM_FIELDS.items():
-            if values.get(field) is not None:
-                setattr(instance, field, enum[values[field]])
-        for key, field in RESTORE_DATE_FIELDS.items():
-            if values.get(key) is not None:
-                setattr(instance, field, datetime.date.fromisoformat(values[key]))
+    def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:
+        data = super().snapshot_to_input(values, keys)
+        for field, enum in ENUM_FIELDS.items():
+            if data.get(field) is not None:
+                data[field] = enum[data[field]].value
+        return data
 
     @typing.override
     def check(self, item: ItemInput, instance: Contract, before: dict | None) -> list[BatchError]:
         """
-        A restore, and a move to another project, needs a slug that no other contract of the project has
+        Besides the project rules: no other contract of the project has the slug
         """
         errors = super().check(item, instance, before)
-        new_project = before is None or before["project"] != str(instance.project_id)
-        if (
-            not errors
-            and new_project
-            and instance.slug
-            and Contract.objects.filter(project=instance.project_id, slug=instance.slug).exclude(pk=instance.pk).exists()
-        ):
+        same_slug = Contract.objects.filter(project=instance.project_id, slug=instance.slug)
+        if not errors and instance.slug and same_slug.exclude(pk=instance.pk).exists():
             errors = [BatchError(item.index, "slug", ["Another contract of the project has this slug."])]
         return errors
 

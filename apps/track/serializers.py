@@ -32,6 +32,8 @@ MAX_ESTIMATED_HOURS = 1_000_000
 ESTIMATED_HOURS_KWARGS = {"min_value": 0, "max_value": MAX_ESTIMATED_HOURS}
 # No epic is null, never an empty string
 EPIC_CODE_KWARGS = {"allow_blank": False}
+# No slug is null, never an empty string
+SLUG_KWARGS = {"allow_blank": False, "required": False}
 
 
 def parse_id(value) -> int | None:
@@ -262,9 +264,27 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
             "project",
             "description",
             "total_estimated_hours",
+            "actual_hours",
+            "slug",
+            "kind",
+            "status",
+            "start_date",
+            "end_date",
+            "is_catch_all",
+            "scope",
+            "out_of_scope",
+            "definition_of_done",
+            "client_expectations",
+            "notes",
             "client_id",
         )
-        extra_kwargs = {"total_estimated_hours": ESTIMATED_HOURS_KWARGS}
+        extra_kwargs = {
+            "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "actual_hours": ESTIMATED_HOURS_KWARGS,
+            "slug": SLUG_KWARGS,
+        }
+        # The batch checks that the slug is unique, on plan and on apply
+        validators = []
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
@@ -273,8 +293,8 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
 
 class ContractBatchRestoreSerializer(ContractBatchCreateSerializer):
     """
-    The values of a contract that a batch restores. A stored contract can hold total estimated hours out of the
-    bounds, e.g. one saved in Django admin
+    The values of a contract that a batch restores. A stored contract can hold hours out of the bounds, e.g. one
+    saved in Django admin
     """
 
     class Meta(ContractBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
@@ -297,12 +317,27 @@ class ContractBatchUpdateSerializer(BatchSerializerMixin):
             "project",
             "description",
             "total_estimated_hours",
+            "actual_hours",
+            "slug",
+            "kind",
+            "status",
+            "start_date",
+            "end_date",
+            "is_catch_all",
+            "scope",
+            "out_of_scope",
+            "definition_of_done",
+            "client_expectations",
+            "notes",
         )
         extra_kwargs = {
             "name": {"required": False},
             "project": {"required": False},
             "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "actual_hours": ESTIMATED_HOURS_KWARGS,
+            "slug": SLUG_KWARGS,
         }
+        validators = []
 
 
 class ProjectBatchUpdateSerializer(BatchSerializerMixin):
@@ -333,8 +368,7 @@ class ProjectBatchUpdateSerializer(BatchSerializerMixin):
         extra_kwargs = {
             "name": {"required": False},
             "short_name": {"required": False},
-            # No slug is null, never an empty string
-            "slug": {"allow_blank": False, "required": False},
+            "slug": SLUG_KWARGS,
             "project_client": {"required": False},
         }
         # The batch checks that the slug is unique, on plan and on apply
