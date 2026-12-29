@@ -223,6 +223,8 @@ class ChangeHandler:
     """A database constraint keeps client ids unique, so a create can fail on a concurrent write"""
     restore_serializer_class: typing.ClassVar[type[serializers.Serializer] | None] = None
     """Serializer that checks the values of a restore. The create serializer when not set"""
+    context_keys: typing.ClassVar[frozenset[str]] = frozenset()
+    """Snapshot keys that a token reads only with `context:read`"""
     save_kwargs: typing.ClassVar[dict[str, typing.Any]] = {}
     """Extra arguments of the model's `save()`"""
 
@@ -593,7 +595,14 @@ class ChangeHandler:
             errors.extend(item_errors)
             if changed is not None and not item_errors:
                 built.append(BuiltItem(input=item, instance=changed, before=before, after=self.snapshot(changed)))
+        errors.extend(self.check_built(built))
         return built, sorted(errors, key=lambda error: typing.cast("int", error.index))
+
+    def check_built(self, built: list[BuiltItem]) -> list[BatchError]:
+        """
+        Rules of the kind that compare the valid items with each other, and with the database in one query
+        """
+        return []
 
     def already_changed_error(self, index: int) -> BatchError:
         return BatchError(index, "id", [f"The {self.label} is already changed by another item of this batch."])
@@ -638,7 +647,8 @@ class ChangeHandler:
         if item.action == Action.UPDATE:
             assert item.before is not None
             assert item.after is not None
-            changed = [key for key in self.input_fields if item.after[key] != item.before[key]]
+            # A batch planned before a field existed lacks its key. `is_stale` reports it
+            changed = [key for key in self.input_fields if item.after.get(key) != item.before.get(key)]
             return ItemInput(
                 index=item.index,
                 action=item.action,
@@ -708,6 +718,11 @@ class ChangeHandler:
                         ],
                     ) from error
                 restored = True
+                # What a restore brings back can change between plan and apply
+                item = items_by_index[built_item.input.index]
+                if item.after != built_item.after:
+                    item.after = built_item.after
+                    item.save(update_fields=("after",))
             elif action == Action.CREATE and self.client_id_unique_in_db:
                 try:
                     with transaction.atomic():

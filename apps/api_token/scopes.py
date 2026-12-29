@@ -115,22 +115,25 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ApiTokenScope.JOURNAL_WRITE: _("Update your journal text, leave and work-from-home entries."),
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
     ApiTokenScope.PROJECT_WRITE: _(
-        "Plan, apply and discard bulk changes to projects. Includes Projects: read. Only works for users with the"
-        " permission to manage projects.",
+        "Plan, apply and discard bulk changes to projects. Includes Projects: read and Project context: read. Only"
+        " works for users with the permission to manage projects.",
     ),
     ApiTokenScope.TASK_WRITE: _(
         "Plan, apply and discard bulk changes to tasks. Includes Projects: read. Only works for users with the"
         " permission to manage tasks.",
     ),
     ApiTokenScope.CONTRACT_WRITE: _(
-        "Plan, apply and discard bulk changes to contracts. Includes Projects: read. Only works for users with the"
-        " permission to manage contracts.",
+        "Plan, apply and discard bulk changes to contracts. Includes Projects: read and Project context: read. Only"
+        " works for users with the permission to manage contracts.",
     ),
     ApiTokenScope.DEADLINE_WRITE: _(
         "Plan, apply and discard bulk changes to deadlines. Includes Projects: read. Only works for users with the"
         " permission to manage deadlines.",
     ),
-    ApiTokenScope.USER_READ: _("Read the profiles of all users."),
+    ApiTokenScope.USER_READ: _(
+        "Read the profiles of all users, with their joining and leaving dates, the day and month of their birthday,"
+        " Slack id and GitHub username.",
+    ),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
     ApiTokenScope.EVENT_WRITE: _(
         "Plan, apply and discard bulk changes to events and holidays. Includes Events: read. Only works for users"
@@ -152,7 +155,8 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.CHANGE_AUDIT_READ: _(
         "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
-        " (time entries, tasks, contracts, deadlines, events, quotes).",
+        " (time entries, tasks, contracts, projects, deadlines, events, quotes). The context of projects and contracts"
+        " also needs Project context: read.",
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
@@ -271,9 +275,11 @@ def get_usable_scopes(user: "User") -> list[ApiTokenScope]:
 EXTRA_IMPLIED_SCOPES: dict[str, frozenset[str]] = {
     # `timeEntries` returns `TimeEntryType`, which is tagged `my_time_entry:read`
     ApiTokenScope.TIME_ENTRY_READ.value: frozenset({ApiTokenScope.MY_TIME_ENTRY_READ.value}),
-    # Planning task, contract and deadline batches needs the ids of contracts and projects
+    # Planning task, contract and deadline batches needs the ids of contracts and projects. The plans of contracts and
+    # projects show their context
     ApiTokenScope.TASK_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
-    ApiTokenScope.CONTRACT_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
+    ApiTokenScope.CONTRACT_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value, ApiTokenScope.CONTEXT_READ.value}),
+    ApiTokenScope.PROJECT_WRITE.value: frozenset({ApiTokenScope.CONTEXT_READ.value}),
     ApiTokenScope.DEADLINE_WRITE.value: frozenset({ApiTokenScope.PROJECT_READ.value}),
 }
 
@@ -442,6 +448,15 @@ def check_token_scopes(info, *scopes: ApiTokenScope) -> None:
     missing = sorted({scope.value for scope in scopes if scope.value not in token_scopes})
     if missing:
         raise missing_scope_error(missing)
+
+
+def has_token_scope(info, scope: ApiTokenScope) -> bool:
+    """
+    Whether a token request has the scope. Session requests have every scope.
+    For values that a field leaves out without the scope, instead of failing.
+    """
+    token = getattr(getattr(info.context, "request", None), "api_token", None)
+    return token is None or scope.value in with_implied_scopes(token.scopes)
 
 
 def check_token_any_scope(info, *scopes: ApiTokenScope) -> None:

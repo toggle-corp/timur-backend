@@ -14,7 +14,7 @@ from django.http import HttpRequest
 
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.models import Deadline
-from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, ChangeBatchItem, Contract, TimeEntry
+from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 from apps.track.permissions import CONTRACT_PERMISSION_MESSAGE
 from apps.track.serializers import (
     ContractBatchCreateSerializer,
@@ -36,6 +36,7 @@ from .base import (
 )
 from .deadline import deadline_handler
 from .dependents import Dependents, merge_dependents
+from .resource import check_slugs
 
 ENUM_FIELDS: dict[str, type[Contract.Kind] | type[Contract.Status]] = {"kind": Contract.Kind, "status": Contract.Status}
 
@@ -76,6 +77,7 @@ class ContractChangeHandler(ArchivableChangeHandler):
     # The serializer checks these, and the batch sets the users on apply
     clean_exclude = ("project", "client_id", "created_by", "modified_by")
     client_id_used_message = "A contract with this client id already exists."
+    context_keys = frozenset({"scope", "outOfScope", "definitionOfDone", "clientExpectations", "notes"})
     parent_field = "project"
     parent_label = "project"
 
@@ -111,14 +113,32 @@ class ContractChangeHandler(ArchivableChangeHandler):
         return data
 
     @typing.override
-    def check(self, item: ItemInput, instance: Contract, before: dict | None) -> list[BatchError]:
+    def check_built(self, built: list[BuiltItem]) -> list[BatchError]:
         """
-        Besides the project rules: no other contract of the project has the slug
+        No two contracts of a project have the same slug, and a contract moves only when none of its tasks has a
+        repository of another project than the new one
         """
-        errors = super().check(item, instance, before)
-        same_slug = Contract.objects.filter(project=instance.project_id, slug=instance.slug)
-        if not errors and instance.slug and same_slug.exclude(pk=instance.pk).exists():
-            errors = [BatchError(item.index, "slug", ["Another contract of the project has this slug."])]
+        errors = check_slugs(built, "project", "project", "Another contract of the project has this slug.")
+        moves = self.moves(built)
+        if not moves:
+            return errors
+        kept_repositories = (
+            Task.objects.filter(contract__in=list(moves), repository__isnull=False)
+            .order_by()
+            .values_list("contract_id", "repository__project_id")
+            .annotate(count=models.Count("pk"))
+        )
+        counts: collections.Counter[int] = collections.Counter()
+        for contract_id, project_id, count in kept_repositories:
+            if project_id != typing.cast("Contract", moves[contract_id].instance).project_id:
+                counts[contract_id] += count
+        for contract_id, count in counts.items():
+            tasks, verb = ("1 task", "has") if count == 1 else (f"{count} tasks", "have")
+            message = (
+                f"{tasks} of the contract {verb} a repository of another project. Clear these repositories on the contract's"
+                " page in Django admin first."
+            )
+            errors.append(BatchError(moves[contract_id].input.index, "project", [message]))
         return errors
 
     @typing.override

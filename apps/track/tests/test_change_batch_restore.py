@@ -545,6 +545,8 @@ class TestRestoreKeepsEveryField(RestoreTestCase):
         assert Task.objects.get(pk=self.task_2.pk).repository == repository
 
         delete_item = self.delete_item(self.applied(self.plan_task([{"delete": self.target(self.task_2)}])))
+        batch = self.planned(self.plan_task([self.restore(delete_item)]))
         repository.delete()
-        self.applied(self.plan_task([self.restore(delete_item)]))
+        assert self.apply(batch.pk)["ok"] is True
+        assert batch.items.get().after["repository"] is None
         assert Task.objects.get(pk=self.task_2.pk).repository is None

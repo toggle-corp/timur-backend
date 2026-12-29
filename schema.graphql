@@ -277,8 +277,6 @@ type ChangeBatchItemType {
 
   """Owner of the time entry. Empty for other kinds."""
   userId: ID
-  before: GenericScalar
-  after: GenericScalar
 
   """For a restore item: the delete item whose record it re-creates."""
   restoresItemId: ID
@@ -287,6 +285,16 @@ type ChangeBatchItemType {
   For a follow-on item: the item of the batch whose change causes this one, e.g. the contract item that moves the deadline with its contract.
   """
   causedByItemId: ID
+
+  """
+  Tokens without context:read don't get the context keys of projects and contracts.
+  """
+  before: GenericScalar
+
+  """
+  Tokens without context:read don't get the context keys of projects and contracts.
+  """
+  after: GenericScalar
   kind: ChangeBatchKindEnum!
   action: ChangeBatchItemActionEnum!
   actionDisplay: String!

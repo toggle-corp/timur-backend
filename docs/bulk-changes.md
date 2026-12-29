@@ -299,7 +299,8 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
 - `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines) and the other fields. `clientId` can't change.
 - Other fields: `description`, `totalEstimatedHours`, `actualHours`, `slug`, `kind`, `status`, `startDate`, `endDate`, `isCatchAll`, `scope`, `outOfScope`, `definitionOfDone`, `clientExpectations` and `notes`. `null` clears the hours, `slug`, `kind`, `status` and the dates. An empty string clears the texts.
 - `actualHours` are the hours of the signed contract. Hours that move between contracts are hour changes, which are added in Django admin: `adjustedHours` is calculated from both and can't be set. Hours are between 0 and 1000000.
-- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label.
+- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label. Items can't swap slugs, or take one that another item clears: use two batches. The slug of a contract that the batch deletes is free.
+- A contract can't move to another project while its tasks have repositories of the old one. Clear the repositories on the contract's page in Django admin first.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
 
@@ -339,7 +340,8 @@ mutation PlanProjectBatch($data: ProjectBatchPlanInput!) {
 - `update` is the only action: the project `id` plus the fields to change. Projects are created, archived and deleted in Django admin, and so are their repositories and Slack channels.
 - Fields: `name`, `shortName`, `slug`, `description`, `projectClient`, `techLead`, `projectManager`, `stack`, `docsUrl`, `conventions`, `clientRoles`, `risks` and `notes`.
 - `null` clears `slug`, `techLead` and `projectManager`. An empty string clears the texts and `docsUrl`.
-- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both.
+- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both. Items can't swap slugs, or take one that another item clears: use two batches.
+- A new `shortName` also syncs the project's open deadlines with Google Calendar, as it is in the title of their events.
 
 #### Deadlines
 
@@ -461,7 +463,7 @@ A `restore` item re-creates a record that a delete item of an applied batch remo
 - The restore item has `targetId` set to the restored id, `restoresItemId` set to the delete item, and `after` set to the restored values. The delete item then shows the restore item as `restoredByItemId`.
 - A creator who no longer exists is replaced by the user who applies the batch.
 - Deletes applied before restores existed stored fewer values. Restoring one of them sets `createdBy` to the user who plans the restore, `createdAt` to the planning time, and a new `clientId` when the delete item has none. The restore item's `after` shows these values, and apply uses them.
-- Tasks also keep their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`). A task comes back without its repository when that was deleted, or is not of the contract's project.
+- A contract isn't restored while another contract of its project has the slug (error on `slug`). A task comes back without its repository when that was deleted, or is not of the contract's project.
 - Events and deadlines come back without their Google Calendar event id: the sync inserts their event again, and gets the deleted event back when it had the row's own event id (see [Google Calendar](#google-calendar)).
 
 To list the deletes that can still be restored:
@@ -516,7 +518,7 @@ Time entry:
 Task:
 
 ```json
-{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "epicCode": "E05", "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
+{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "epicCode": "E05", "repository": "9", "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
 ```
 
 Contract:
@@ -543,9 +545,13 @@ Quote:
 {"text": "Make it work, make it right, make it fast.", "author": "Kent Beck", "autoSelect": true, "clientId": "01JFX2V4N6Q8S0U2W4Y6A8C0E2"}
 ```
 
+Items can't set the `repository` of a task, but moving the task to a contract of another project clears it.
+
+`before` and `after` of projects and contracts hold their context texts. A token without `context:read` gets the values without them. `project:write` and `contract:write` include `context:read`.
+
 `archive` and `unarchive` items change only `isArchived`. `userId` is the owner of the time entry, and `null` for other kinds.
 
-The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, `lastViewed` for quotes, the fields of contracts and tasks that items can't set (such as `slug`, `status`, `scope` and `repository`). They are in the audit record, so `change_audit:read` shows the context text of deleted contracts without `context:read`. Apply stores them as they are at apply time. The check for changes since planning ignores them all, so a Google Calendar sync between plan and apply doesn't fail the batch.
+The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, `lastViewed` for quotes. Apply stores them as they are at apply time. The check for changes since planning ignores them all, so a Google Calendar sync between plan and apply doesn't fail the batch.
 
 Check the diff before applying. Discard the batch if it is wrong and plan a new one.
 
@@ -675,7 +681,8 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
-| `Another project of the client has this slug.` / `Another contract of the project has this slug.` | The `slug` is in use, also after a change of the client or project, or a restore |
+| `Another project of the client has this slug.` / `Another contract of the project has this slug.` | The `slug` is in use, also after a change of the client or project, or a restore, or twice in the batch |
+| `2 tasks of the contract have a repository of another project. Clear these repositories on the contract's page in Django admin first.` (field `project`) | A contract move with tasks that have a repository |
 | `The end date can't be before the start date.` | Contract dates |
 | `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
@@ -786,7 +793,7 @@ The web app saves an owner's entries with `cudTimeEntry`, keyed by `clientId`. I
 ## Not supported
 
 - Reverting a batch. Plan a new batch that sets the `before` values again, or restores its deletes.
-- Bulk changes to projects.
+- Creating, archiving or deleting projects.
 - Restoring records deleted in Django admin through a batch.
 - Archiving events.
 - Limiting a manager to some projects.

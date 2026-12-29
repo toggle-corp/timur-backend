@@ -9,7 +9,7 @@ from ulid import ULID
 from apps.api_token.factories import ApiTokenFactory
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Project
+from apps.project.models import Project, ProjectRepository
 from apps.track.change_batches.contract import contract_handler
 from apps.track.change_batches.task import task_handler
 from apps.track.factories import ContractFactory, TaskFactory
@@ -265,6 +265,7 @@ class TestTaskBatch(ChangeBatchTestCase):
                     "contract": str(self.contract.pk),
                     "estimatedHours": 4.5,
                     "epicCode": None,
+                    "repository": None,
                     "isArchived": False,
                     "clientId": client_id,
                 },
@@ -323,6 +324,35 @@ class TestTaskBatch(ChangeBatchTestCase):
         assert response["errors"][4]["messages"] == ["The task is already changed by another item of this batch."]
         assert not ChangeBatch.objects.exists()
         assert not ChangeBatchItem.objects.exists()
+
+    def test_repository_of_a_task_that_moves(self):
+        """
+        A task keeps its repository in the same project, and loses it in another project. The diff shows it
+        """
+        repository = ProjectRepository.objects.create(
+            project=self.project,
+            url="https://github.com/org/api",
+            **self.ur_kwargs,
+        )
+        Task.objects.filter(pk=self.task.pk).update(repository=repository)
+        other_contract = ContractFactory.create(project=self.project_2, **self.ur_kwargs)
+        for contract, expected in ((self.contract_2, repository), (other_contract, None)):
+            update = {"id": self.gID(self.task.pk), "contract": self.gID(contract.pk)}
+            batch = self.planned(self.plan_task([{"update": update}]))
+            item = batch.items.get()
+            assert item.before["repository"] == str(repository.pk)
+            assert item.after["repository"] == (str(expected.pk) if expected else None)
+            assert self.apply(batch.pk)["ok"] is True
+            self.task.refresh_from_db()
+            assert (self.task.contract, self.task.repository) == (contract, expected)
+
+    def test_batch_planned_before_a_field_existed(self):
+        batch = self.planned(self.plan_task([{"update": {"id": self.gID(self.task.pk), "name": "Renamed"}}]))
+        item = batch.items.get()
+        for values in (item.before, item.after):
+            del values["epicCode"]
+        item.save()
+        assert self.errors(self.apply(batch.pk)) == [(0, "id", ["The task changed after the batch was planned."])]
 
     def test_epic_code(self):
         """
@@ -620,6 +650,79 @@ class TestContractBatch(ChangeBatchTestCase):
         assert self.apply(batch.pk)["ok"] is True
         self.contract.refresh_from_db()
         assert {**cleared, "isCatchAll": True}.items() <= contract_handler.snapshot(self.contract).items()
+
+    def test_slugs_within_a_batch(self):
+        Contract.objects.filter(pk=self.contract.pk).update(slug="app2026")
+        Contract.objects.filter(pk=self.contract_2.pk).update(slug="app2027")
+        message = ["Another contract of the project has this slug."]
+
+        def update(contract, **values) -> dict:
+            return {"update": {"id": self.gID(contract.pk), **values}}
+
+        deleted = ContractFactory.create(project=self.project, slug="app2028", **self.ur_kwargs)
+        reuse = [{"delete": self.target(deleted)}, self.create_contract_item(slug="app2028")]
+        for items, expected in (
+            ([self.create_contract_item(slug="new"), self.create_contract_item(slug="new")], [1]),
+            ([update(self.contract, slug="new"), update(self.contract_2, slug="new")], [1]),
+            ([update(self.contract, slug="app2027"), update(self.contract_2, slug="app2026")], [0, 1]),
+            ([update(self.contract, slug=None), self.create_contract_item(slug="app2026")], [1]),
+            # Another project, and the contract's own slug
+            ([self.create_contract_item(slug="app2026", project=self.gID(self.project_2.pk))], []),
+            ([update(self.contract, slug="app2026", name="Renamed")], []),
+        ):
+            assert self.errors(self.plan_contract(items)) == [(index, "slug", message) for index in expected], items
+        # The slug of a contract that the batch deletes is free
+        assert self.apply(self.planned(self.plan_contract(reuse)).pk)["ok"] is True
+
+    def test_slug_queries_dont_grow_with_items(self):
+        def queries(count: int) -> int:
+            contracts = ContractFactory.create_batch(count, project=self.project, **self.ur_kwargs)
+            for contract in contracts:
+                Contract.objects.filter(pk=contract.pk).update(slug=f"app{contract.pk}")
+            items = [{"update": {"id": self.gID(item.pk), "slug": f"new{item.pk}"}} for item in contracts]
+            with CaptureQueriesContext(connection) as captured:
+                assert self.plan_contract(items)["ok"] is True
+            return len(captured)
+
+        assert queries(2) == queries(12)
+
+    def test_contract_whose_tasks_have_a_repository_stays_in_its_project(self):
+        repository = ProjectRepository.objects.create(
+            project=self.project,
+            url="https://github.com/org/api",
+            **self.ur_kwargs,
+        )
+        Task.objects.filter(pk__in=(self.task.pk, self.task_2.pk)).update(repository=repository)
+        items = [{"update": {"id": self.gID(self.contract.pk), "project": self.gID(self.project_2.pk)}}]
+        message = (
+            "2 tasks of the contract have a repository of another project. Clear these repositories on the contract's page"
+            " in Django admin first."
+        )
+        assert self.errors(self.plan_contract(items)) == [(0, "project", [message])]
+        Task.objects.update(repository=None)
+        batch = self.planned(self.plan_contract(items))
+        Task.objects.filter(pk=self.task.pk).update(repository=repository)
+        assert [error[:2] for error in self.errors(self.apply(batch.pk))] == [(0, "project")]
+
+    def test_context_of_batches_needs_the_scope(self):
+        """
+        A write scope reads the context of what it plans. The audit leaves the context out without `context:read`
+        """
+        Contract.objects.filter(pk=self.contract.pk).update(notes="Renewed yearly")
+        data = self.plan_data([{"update": {"id": self.gID(self.contract.pk), "name": "Renamed"}}])
+        content = self.token_request(PLAN_CONTRACT, [S.CONTRACT_WRITE], data, user=self.contract_manager)
+        [planned] = content["data"]["private"]["planContractBatch"]["result"]["items"]
+        assert planned["before"]["notes"] == "Renewed yearly"
+
+        query = "query { private { changeBatchItems { items { before after } } } }"
+        audit = {}
+        for scopes in ((S.CHANGE_AUDIT_READ,), (S.CHANGE_AUDIT_READ, S.CONTEXT_READ)):
+            content = self.token_request(query, list(scopes), user=self.contract_manager)
+            [audit[len(scopes)]] = content["data"]["private"]["changeBatchItems"]["items"]
+        context_keys = {"scope", "outOfScope", "definitionOfDone", "clientExpectations", "notes"}
+        assert audit[2] == {"before": planned["before"], "after": planned["after"]}
+        for key in ("before", "after"):
+            assert audit[1][key] == {name: value for name, value in planned[key].items() if name not in context_keys}
 
     def test_invalid_contract_details(self):
         Contract.objects.filter(pk=self.contract.pk).update(slug="app2026", start_date="2026-07-01")

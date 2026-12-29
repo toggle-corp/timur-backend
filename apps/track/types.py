@@ -5,7 +5,7 @@ import strawberry
 import strawberry_django
 from django.db import models
 
-from apps.api_token.scopes import ApiTokenScope, ScopeTag, field_scope, type_scope
+from apps.api_token.scopes import ApiTokenScope, ScopeTag, field_scope, has_token_scope, type_scope
 from apps.common.types import ClientIdMixin, UserResourceTypeMixin
 from apps.journal.enums import JournalLeaveTypeEnum, JournalWorkFromHomeTypeEnum
 from apps.project.types import ClientType, ProjectType
@@ -17,6 +17,7 @@ from utils.common import get_queryset_for_model
 from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import GenericScalar, TimeDuration, string_field
 
+from .change_batches import get_handler
 from .enums import ChangeBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
 from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 
@@ -201,6 +202,19 @@ class ChangeBatchCreatedTargetType:
     id: strawberry.ID
 
 
+BATCH_VALUES_DESCRIPTION = "Tokens without context:read don't get the context keys of projects and contracts."
+
+
+def readable_values(item, values: dict | None, info: Info) -> typing.Any:
+    """
+    The stored values without the context keys that the request's token can't read
+    """
+    context_keys = get_handler(item.kind).context_keys
+    if not values or not context_keys or has_token_scope(info, ApiTokenScope.CONTEXT_READ):
+        return values
+    return {key: value for key, value in values.items() if key not in context_keys}
+
+
 @type_scope(ScopeTag.NO_SCOPE)
 @strawberry_django.type(ChangeBatchItem)
 class ChangeBatchItemType:
@@ -211,8 +225,15 @@ class ChangeBatchItemType:
         description="Id of the changed record. Empty for a create until the batch is applied.",
     )
     user_id: strawberry.ID | None = strawberry_django.field(description="Owner of the time entry. Empty for other kinds.")
-    before: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
-    after: GenericScalar | None  # type: ignore[reportInvalidTypeForm]
+
+    @strawberry_django.field(only=["kind", "before"], description=BATCH_VALUES_DESCRIPTION)
+    def before(self, info: Info) -> GenericScalar | None:  # type: ignore[reportInvalidTypeForm]
+        return readable_values(self, self.before, info)
+
+    @strawberry_django.field(only=["kind", "after"], description=BATCH_VALUES_DESCRIPTION)
+    def after(self, info: Info) -> GenericScalar | None:  # type: ignore[reportInvalidTypeForm]
+        return readable_values(self, self.after, info)
+
     restores_item_id: strawberry.ID | None = strawberry_django.field(
         description="For a restore item: the delete item whose record it re-creates.",
     )
