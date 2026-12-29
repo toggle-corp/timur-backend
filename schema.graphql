@@ -17,6 +17,7 @@ enum ApiTokenScopeEnum {
   JOURNAL_READ
   JOURNAL_WRITE
   PROJECT_READ
+  PROJECT_WRITE
   TASK_WRITE
   CONTRACT_WRITE
   DEADLINE_WRITE
@@ -313,6 +314,7 @@ enum ChangeBatchKindEnum {
   DEADLINE
   EVENT
   QUOTE
+  PROJECT
 }
 
 type ChangeBatchMutationResponseType {
@@ -1105,6 +1107,9 @@ type PrivateMutation {
   """Validate changes to contracts and store them as a planned batch"""
   planContractBatch(data: ContractBatchPlanInput!): ChangeBatchMutationResponseType!
 
+  """Validate changes to projects and store them as a planned batch"""
+  planProjectBatch(data: ProjectBatchPlanInput!): ChangeBatchMutationResponseType!
+
   """Validate changes to deadlines and store them as a planned batch"""
   planDeadlineBatch(data: DeadlineBatchPlanInput!): ChangeBatchMutationResponseType!
 
@@ -1213,6 +1218,37 @@ type PrivateQuery {
   """
   myUsableApiTokenScopes: [ApiTokenScopeEnum!]!
   id: ID!
+}
+
+input ProjectBatchItemInput {
+  update: ProjectBatchUpdateInput!
+}
+
+input ProjectBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [ProjectBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input ProjectBatchUpdateInput {
+  id: ID!
+  name: String
+  shortName: String
+  slug: String
+  description: String
+  projectClient: ID
+  techLead: ID
+  projectManager: ID
+  stack: String
+  docsUrl: String
+  conventions: String
+  clientRoles: String
+  risks: String
+  notes: String
 }
 
 input ProjectFilter {

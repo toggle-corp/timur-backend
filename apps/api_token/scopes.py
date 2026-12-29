@@ -54,6 +54,7 @@ class ApiTokenScope(models.TextChoices):
     JOURNAL_READ = "journal:read", _("Journal: read")
     JOURNAL_WRITE = "journal:write", _("Journal: write")
     PROJECT_READ = "project:read", _("Projects: read")
+    PROJECT_WRITE = "project:write", _("Projects: write")
     TASK_WRITE = "task:write", _("Tasks: write")
     CONTRACT_WRITE = "contract:write", _("Contracts: write")
     DEADLINE_WRITE = "deadline:write", _("Deadlines: write")
@@ -113,6 +114,10 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.JOURNAL_WRITE: _("Update your journal text, leave and work-from-home entries."),
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
+    ApiTokenScope.PROJECT_WRITE: _(
+        "Plan, apply and discard bulk changes to projects. Includes Projects: read. Only works for users with the"
+        " permission to manage projects.",
+    ),
     ApiTokenScope.TASK_WRITE: _(
         "Plan, apply and discard bulk changes to tasks. Includes Projects: read. Only works for users with the"
         " permission to manage tasks.",
@@ -225,6 +230,7 @@ _VIEW_ALL_TIME_ENTRIES = (
 API_TOKEN_SCOPE_PERMISSIONS = {
     ApiTokenScope.TASK_WRITE: (("track.manage_tasks",), _("Manage tasks")),
     ApiTokenScope.CONTRACT_WRITE: (("track.manage_contracts",), _("Manage contracts")),
+    ApiTokenScope.PROJECT_WRITE: (("project.manage_projects",), _("Manage projects")),
     ApiTokenScope.DEADLINE_WRITE: (("project.manage_deadlines",), _("Manage deadlines")),
     ApiTokenScope.EVENT_WRITE: (("common.manage_events",), _("Manage events")),
     ApiTokenScope.QUOTE_WRITE: (("standup.manage_quotes",), _("Manage quotes")),
@@ -237,11 +243,12 @@ API_TOKEN_SCOPE_PERMISSIONS = {
             "track.manage_all_time_entries",
             "track.manage_tasks",
             "track.manage_contracts",
+            "project.manage_projects",
             "project.manage_deadlines",
             "common.manage_events",
             "standup.manage_quotes",
         ),
-        _("Manage time entries, tasks, contracts, deadlines, events or quotes"),
+        _("Manage time entries, tasks, contracts, projects, deadlines, events or quotes"),
     ),
 }
 

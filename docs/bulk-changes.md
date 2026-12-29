@@ -1,6 +1,6 @@
 # Bulk changes
 
-Managers can change time entries, tasks, contracts, deadlines, events and quotes in bulk through the GraphQL API (`/graphql/`). Every change goes through a change batch: plan it, review the stored diff, then apply it. Every batch is kept as an audit record.
+Managers can change time entries, tasks, contracts, projects, deadlines, events and quotes in bulk through the GraphQL API (`/graphql/`). Every change goes through a change batch: plan it, review the stored diff, then apply it. Every batch is kept as an audit record.
 
 A batch holds one kind of record:
 
@@ -9,6 +9,7 @@ A batch holds one kind of record:
 | `TIME_ENTRY` | `create`, `update`, `delete`, `restore` the time entries of any user | nothing |
 | `TASK` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | time entries |
 | `CONTRACT` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | tasks (archived ones included), deadlines, time entries, hour changes |
+| `PROJECT` | `update` | |
 | `DEADLINE` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | nothing |
 | `EVENT` | `create`, `update`, `delete`, `restore` events and holidays | nothing |
 | `QUOTE` | `create`, `update`, `delete`, `restore` stand-up quotes | stand-ups that use the quote |
@@ -30,14 +31,15 @@ Each kind has its own permission and token scope:
 | `TIME_ENTRY` | `track.manage_all_time_entries` | `time_entry:write` | `planTimeEntryBatch` |
 | `TASK` | `track.manage_tasks` | `task:write` | `planTaskBatch` |
 | `CONTRACT` | `track.manage_contracts` | `contract:write` | `planContractBatch` |
+| `PROJECT` | `project.manage_projects` | `project:write` | `planProjectBatch` |
 | `DEADLINE` | `project.manage_deadlines` | `deadline:write` | `planDeadlineBatch` |
 | `EVENT` | `common.manage_events` | `event:write` | `planEventBatch` |
 | `QUOTE` | `standup.manage_quotes` | `quote:write` | `planQuoteBatch` |
 
-- The Project Manager group has all six permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
+- The Project Manager group has all seven permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
 - The permissions cover every user and project. A time entry batch may include the manager's own entries.
 - `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope. `applyChangeBatch` checks the same for the kind of each follow-on item: applying a contract batch that moves deadlines also needs `project.manage_deadlines` and `deadline:write`.
-- `changeBatches` and `changeBatchItems` need at least one of the six permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
+- `changeBatches` and `changeBatchItems` need at least one of the seven permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
 - Session requests work for every operation below when the user has the permission.
 - Scopes:
 
@@ -47,6 +49,7 @@ Each kind has its own permission and token scope:
   | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` and `my_time_entry:read` |
   | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
   | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
+  | `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` |
   | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
   | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
   | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
@@ -58,9 +61,9 @@ Each kind has its own permission and token scope:
 Errors:
 
 - A plan mutation without the permission returns the GraphQL error "Only users who can manage all time entries can access this" (or "... manage tasks ...", "... manage contracts ...", "... manage deadlines ...", "... manage events ...", "... manage quotes ...").
-- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" for a user with none of the permissions. On the user's own batch, they return the kind's message when the user no longer has the permission of the batch's kind, and `missing scope: <scope>` when the token lacks its write scope. Another user's batch returns `Batch not found.` before any of these checks, so a time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
-- `changeBatches` and `changeBatchItems` return "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" for a user with none of the permissions.
-- A missing scope returns `missing scope: <scope>`. `applyChangeBatch` and `discardChangeBatch` with a token that has none of the write scopes return `missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write, time_entry:write`.
+- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" for a user with none of the permissions. On the user's own batch, they return the kind's message when the user no longer has the permission of the batch's kind, and `missing scope: <scope>` when the token lacks its write scope. Another user's batch returns `Batch not found.` before any of these checks, so a time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
+- `changeBatches` and `changeBatchItems` return "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" for a user with none of the permissions.
+- A missing scope returns `missing scope: <scope>`. `applyChangeBatch` and `discardChangeBatch` with a token that has none of the write scopes return `missing scope: one of contract:write, deadline:write, event:write, project:write, quote:write, task:write, time_entry:write`.
 
 ## Workflow
 
@@ -307,6 +310,32 @@ An `update` that changes a contract's `project` also sets the new project on eve
 - Moved deadlines get `modifiedBy` set to the user who applies the batch and are synced with Google Calendar after the commit (see [Google Calendar](#google-calendar)).
 - To keep a deadline in the old project, detach it from the contract first (`contract: null`) with a deadline batch.
 - Restore isn't affected: a contract with deadlines can't be deleted, and a follow-on item is never a delete item.
+
+#### Projects
+
+```graphql
+mutation PlanProjectBatch($data: ProjectBatchPlanInput!) {
+  private {
+    planProjectBatch(data: $data) { ...BatchResult }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "reason": "Fill in who leads the projects",
+    "items": [
+      {"update": {"id": "3", "techLead": "12", "projectManager": "4", "slug": "booking"}}
+    ]
+  }
+}
+```
+
+- `update` is the only action: the project `id` plus the fields to change. Projects are created, archived and deleted in Django admin, and so are their repositories and Slack channels.
+- Fields: `name`, `shortName`, `slug`, `description`, `projectClient`, `techLead`, `projectManager`, `stack`, `docsUrl`, `conventions`, `clientRoles`, `risks` and `notes`.
+- `null` clears `slug`, `techLead` and `projectManager`. An empty string clears the texts and `docsUrl`.
+- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both.
 
 #### Deadlines
 
@@ -642,6 +671,7 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
+| `Another project of the client has this slug.` | `slug` or `projectClient` of a project update |
 | `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |

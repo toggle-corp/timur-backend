@@ -99,6 +99,7 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
 | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
+| `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` |
 | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
 | `user:read` | Profiles of all users (`UserType`) |
 | `event:read` | Events and holidays |
@@ -120,12 +121,13 @@ Some scopes only work when the token's user has a permission (superusers have th
 | `time_entry:read` (`timeEntries`), `time_entry:write` | `track.manage_all_time_entries` | Project Manager | "Only users who can manage all time entries can access this" |
 | `task:write` | `track.manage_tasks` | Project Manager | "Only users who can manage tasks can access this" |
 | `contract:write` | `track.manage_contracts` | Project Manager | "Only users who can manage contracts can access this" |
+| `project:write` | `project.manage_projects` | Project Manager | "Only users who can manage projects can access this" |
 | `deadline:write` | `project.manage_deadlines` | Project Manager | "Only users who can manage deadlines can access this" |
 | `event:write` | `common.manage_events` | Project Manager | "Only users who can manage events can access this" |
 | `quote:write` | `standup.manage_quotes` | Project Manager, Quote Manager | "Only users who can manage quotes can access this" |
-| `change_audit:read` | Any of the six | Project Manager (every kind), Quote Manager (quotes) | "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" |
+| `change_audit:read` | Any of the seven | Project Manager (every kind), Quote Manager (quotes) | "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" |
 
-`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of the six write scopes gets `missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
+`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of the seven write scopes gets `missing scope: one of contract:write, deadline:write, event:write, project:write, quote:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
 
 `leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 

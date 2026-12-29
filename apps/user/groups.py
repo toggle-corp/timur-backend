@@ -43,6 +43,7 @@ GROUPS: dict[str, list[str]] = {
         "track.manage_all_time_entries",
         "track.manage_tasks",
         "track.manage_contracts",
+        "project.manage_projects",
         "project.manage_deadlines",
         "common.manage_events",
         "standup.manage_quotes",

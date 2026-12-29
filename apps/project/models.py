@@ -9,6 +9,7 @@ from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_f
 from apps.user.models import User
 
 MANAGE_DEADLINES_PERM = "project.manage_deadlines"
+MANAGE_PROJECTS_PERM = "project.manage_projects"
 
 # The scoping folder of a contract is <client>/<project>/<contract>, and its GitHub label joins the same slugs with
 # hyphens: a hyphen inside a slug would make two folders share a label. The lengths keep the label
@@ -119,6 +120,9 @@ class Project(UserResource):
         indexes = [NotArchivedFilterIndex]
         constraints = [
             models.UniqueConstraint(fields=("project_client", "slug"), name="project_client_unique_slug"),
+        ]
+        permissions = [
+            ("manage_projects", _("Can plan and apply bulk project changes through the API")),
         ]
 
     @typing.override

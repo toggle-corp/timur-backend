@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from apps.common.models import Event
 from apps.common.serializers import TempClientIdMixin
-from apps.project.models import Deadline
+from apps.project.models import Deadline, Project
 from apps.standup.models import Quote
 from apps.user.models import User
 from utils.strawberry.serializers import (
@@ -303,6 +303,42 @@ class ContractBatchUpdateSerializer(BatchSerializerMixin):
             "project": {"required": False},
             "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
         }
+
+
+class ProjectBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing project. Only used to validate: the batch writes the project.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Project
+        fields = (
+            "id",
+            "name",
+            "short_name",
+            "slug",
+            "description",
+            "project_client",
+            "tech_lead",
+            "project_manager",
+            "stack",
+            "docs_url",
+            "conventions",
+            "client_roles",
+            "risks",
+            "notes",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "short_name": {"required": False},
+            # No slug is null, never an empty string
+            "slug": {"allow_blank": False, "required": False},
+            "project_client": {"required": False},
+        }
+        # The batch checks that the slug is unique, on plan and on apply
+        validators = []
 
 
 class DeadlineBatchCreateSerializer(BatchSerializerMixin):

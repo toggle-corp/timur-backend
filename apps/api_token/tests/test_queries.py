@@ -80,6 +80,7 @@ class TestMyApiTokens(TestCase):
             "JOURNAL_READ",
             "JOURNAL_WRITE",
             "PROJECT_READ",
+            "PROJECT_WRITE",
             "TASK_WRITE",
             "CONTRACT_WRITE",
             "DEADLINE_WRITE",
@@ -103,6 +104,7 @@ class TestMyApiTokens(TestCase):
             "JOURNAL_READ": ("journal", "read", "Journal (incl. leave & WFH)"),
             "JOURNAL_WRITE": ("journal", "write", "Journal (incl. leave & WFH)"),
             "PROJECT_READ": ("project", "read", "Projects"),
+            "PROJECT_WRITE": ("project", "write", "Projects"),
             "TASK_WRITE": ("task", "write", "Tasks"),
             "CONTRACT_WRITE": ("contract", "write", "Contracts"),
             "DEADLINE_WRITE": ("deadline", "write", "Deadlines"),
@@ -126,13 +128,14 @@ class TestMyApiTokens(TestCase):
         assert {item["key"]: item["requiredPermission"] for item in items if item["requiredPermission"]} == {
             "TASK_WRITE": "Manage tasks",
             "CONTRACT_WRITE": "Manage contracts",
+            "PROJECT_WRITE": "Manage projects",
             "DEADLINE_WRITE": "Manage deadlines",
             "EVENT_WRITE": "Manage events",
             "QUOTE_WRITE": "Manage quotes",
             "TIME_ENTRY_READ": "View or manage all time entries",
             "TIME_ENTRY_WRITE": "Manage all time entries",
             "LEAVE_READ": "View or manage all time entries",
-            "CHANGE_AUDIT_READ": "Manage time entries, tasks, contracts, deadlines, events or quotes",
+            "CHANGE_AUDIT_READ": "Manage time entries, tasks, contracts, projects, deadlines, events or quotes",
         }
 
     def test_scope_permissions_exist(self):

@@ -345,6 +345,7 @@ class ChangeBatch(models.Model):
         DEADLINE = 4, _("Deadline")
         EVENT = 5, _("Event")
         QUOTE = 6, _("Quote")
+        PROJECT = 7, _("Project")
 
     class State(models.IntegerChoices):
         PLANNED = 1, _("Planned")

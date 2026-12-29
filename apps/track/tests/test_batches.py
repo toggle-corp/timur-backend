@@ -154,7 +154,7 @@ CHANGE_BATCH_ITEMS = """
 
 PERMISSION_DENIED = "Only users who can manage all time entries can access this"
 CHANGE_BATCH_PERMISSION_DENIED = (
-    "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this"
+    "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this"
 )
 
 
@@ -291,8 +291,8 @@ class TestBatchAccess(BatchTestCase):
             for query in (APPLY, DISCARD):
                 content = self.token_request(query, scopes, {"id": "1"})
                 assert self.error_messages(content) == {
-                    "missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write,"
-                    " time_entry:write",
+                    "missing scope: one of contract:write, deadline:write, event:write, project:write, quote:write,"
+                    " task:write, time_entry:write",
                 }, (scopes, content)
         assert not ChangeBatch.objects.exists()
 
