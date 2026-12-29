@@ -23,7 +23,6 @@ class ProjectChangeHandler(UserResourceChangeHandler):
     permission_message = PROJECT_PERMISSION_MESSAGE
     write_scope = ApiTokenScope.PROJECT_WRITE
     update_serializer_class = ProjectBatchUpdateSerializer
-    context_keys = frozenset({"stack", "docsUrl", "conventions", "clientRoles", "risks", "notes"})
     item_actions = {"update": Action.UPDATE}
     input_fields = {
         "name": "name",

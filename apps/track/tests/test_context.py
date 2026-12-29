@@ -31,11 +31,6 @@ PROJECT = """
       }
     }
 """
-PROJECT_WITHOUT_CONTEXT = """
-    query ($pk: ID!) {
-      private { project(pk: $pk) { techLeadId repositories { url purpose } } }
-    }
-"""
 CONTRACT = """
     query ($pk: ID!) {
       private {
@@ -128,13 +123,8 @@ class TestProjectAndContractContext(ScopeTestCase):
         ]
         assert (contract["scope"], contract["definitionOfDone"]) == ("The booking flow", None)
 
-    def test_tokens_need_the_context_scope_for_context_text_only(self):
-        variables = {"pk": self.gID(self.project.pk)}
-        content = self.token_query(PROJECT_WITHOUT_CONTEXT, [S.PROJECT_READ], variables)
-        assert "errors" not in content
-        assert len(content["data"]["private"]["project"]["repositories"]) == 2
-        assert "missing scope: context:read" in self.error_messages(self.token_query(PROJECT, [S.PROJECT_READ], variables))
-        content = self.token_query(PROJECT, [S.PROJECT_READ, S.CONTEXT_READ], variables)
+    def test_tokens_with_project_read_read_everything(self):
+        content = self.token_query(PROJECT, [S.PROJECT_READ], {"pk": self.gID(self.project.pk)})
         assert "errors" not in content
         assert content["data"]["private"]["project"]["stack"] == "Django, React"
 

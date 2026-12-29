@@ -691,26 +691,6 @@ class TestContractBatch(ChangeBatchTestCase):
         Task.objects.filter(pk=self.task.pk).update(repository=repository)
         assert [error[:2] for error in self.errors(self.apply(batch.pk))] == [(0, "project")]
 
-    def test_context_of_batches_needs_the_scope(self):
-        """
-        A write scope reads the context of what it plans. The audit leaves the context out without `context:read`
-        """
-        Contract.objects.filter(pk=self.contract.pk).update(notes="Renewed yearly")
-        data = self.plan_data([{"update": {"id": self.gID(self.contract.pk), "name": "Renamed"}}])
-        content = self.token_request(PLAN_CONTRACT, [S.CONTRACT_WRITE], data, user=self.contract_manager)
-        [planned] = content["data"]["private"]["planContractBatch"]["result"]["items"]
-        assert planned["before"]["notes"] == "Renewed yearly"
-
-        query = "query { private { changeBatchItems { items { before after } } } }"
-        audit = {}
-        for scopes in ((S.CHANGE_AUDIT_READ,), (S.CHANGE_AUDIT_READ, S.CONTEXT_READ)):
-            content = self.token_request(query, list(scopes), user=self.contract_manager)
-            [audit[len(scopes)]] = content["data"]["private"]["changeBatchItems"]["items"]
-        context_keys = {"scope", "outOfScope", "definitionOfDone", "clientExpectations", "notes"}
-        assert audit[2] == {"before": planned["before"], "after": planned["after"]}
-        for key in ("before", "after"):
-            assert audit[1][key] == {name: value for name, value in planned[key].items() if name not in context_keys}
-
     def test_invalid_contract_details(self):
         Contract.objects.filter(pk=self.contract.pk).update(slug="app2026", start_date="2026-07-01")
         response = self.plan_contract(

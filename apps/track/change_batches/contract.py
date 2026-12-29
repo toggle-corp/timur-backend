@@ -77,7 +77,6 @@ class ContractChangeHandler(ArchivableChangeHandler):
     # The serializer checks these, and the batch sets the users on apply
     clean_exclude = ("project", "client_id", "created_by", "modified_by")
     client_id_used_message = "A contract with this client id already exists."
-    context_keys = frozenset({"scope", "outOfScope", "definitionOfDone", "clientExpectations", "notes"})
     parent_field = "project"
     parent_label = "project"
 

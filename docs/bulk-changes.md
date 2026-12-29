@@ -534,8 +534,6 @@ Quote:
 
 Items can't set the `repository` of a task, but moving the task to a contract of another project clears it.
 
-`before` and `after` of projects and contracts hold their context texts. A token without `context:read` gets the values without them. `project:write` and `contract:write` include `context:read`.
-
 `archive` and `unarchive` items change only `isArchived`. `userId` is the owner of the time entry, and `null` for other kinds.
 
 The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, `lastViewed` for quotes. Apply stores them as they are at apply time. The check for changes since planning ignores them all, so a Google Calendar sync between plan and apply doesn't fail the batch.

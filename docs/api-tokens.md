@@ -98,8 +98,8 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `journal:write` | `updateJournal` |
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
-| `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` and `context:read` |
-| `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` and `context:read` |
+| `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
+| `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` |
 | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
 | `user:read` | Profiles of all users (`UserType`), with joining and leaving dates, day and month of the birthday, Slack id and GitHub username |
 | `event:read` | Events and holidays |
@@ -108,9 +108,8 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
 | `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Also the `billing` of time entries, for users who can manage all of them. Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
-| `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage. The context of projects and contracts also needs `context:read` |
+| `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage. |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
-| `context:read` | Context text of projects and contracts: `ProjectType.stack`, `docsUrl`, `conventions`, `clientRoles`, `risks`, `notes`; `ContractType.scope`, `outOfScope`, `definitionOfDone`, `clientExpectations`, `notes`. Repositories, tech lead, project manager, Slack channels, contract kind, status, dates, hours and hour changes need only `project:read` |
 | `people_context:read` | Context of people: `context { focusAreas skills growingInto responsibilities notes }` on `UserType` and `me`. Your own always; other people's only with the `user.view_user_context` permission, else `null` |
 
 Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
@@ -131,7 +130,7 @@ Some scopes only work when the token's user has a permission (superusers have th
 
 `leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 
-- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). `task:write`, `contract:write` and `deadline:write` include `project:read`, and `contract:write` and `project:write` include `context:read`. Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
+- A write scope includes read, and `time_entry:read` includes `my_time_entry:read` (but not `my_time_entry:write`). `task:write`, `contract:write` and `deadline:write` include `project:read`. Implied scopes apply transitively, so `time_entry:write` also includes `my_time_entry:read`. On create, implied scopes are stored with the picked ones, so the token list shows them all. The scope check also grants implied scopes.
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.

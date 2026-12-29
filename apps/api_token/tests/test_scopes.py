@@ -577,8 +577,7 @@ class TestImpliedScopes(TestCase):
 
     def test_task_and_contract_write_imply_project_read(self):
         assert with_implied_scopes(["task:write"]) == {"task:write", "project:read"}
-        assert with_implied_scopes(["contract:write"]) == {"contract:write", "project:read", "context:read"}
-        assert with_implied_scopes(["project:write"]) == {"project:write", "project:read", "context:read"}
+        assert with_implied_scopes(["contract:write"]) == {"contract:write", "project:read"}
         assert with_implied_scopes(["change_audit:read"]) == {"change_audit:read"}
 
 

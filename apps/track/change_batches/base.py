@@ -223,8 +223,6 @@ class ChangeHandler:
     """A database constraint keeps client ids unique, so a create can fail on a concurrent write"""
     restore_serializer_class: typing.ClassVar[type[serializers.Serializer] | None] = None
     """Serializer that checks the values of a restore. The create serializer when not set"""
-    context_keys: typing.ClassVar[frozenset[str]] = frozenset()
-    """Snapshot keys that a token reads only with `context:read`"""
     save_kwargs: typing.ClassVar[dict[str, typing.Any]] = {}
     """Extra arguments of the model's `save()`"""
 

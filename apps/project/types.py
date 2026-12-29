@@ -3,7 +3,7 @@ import strawberry_django
 from django.db import models
 from django.utils import timezone
 
-from apps.api_token.scopes import ApiTokenScope, field_scope, type_scope
+from apps.api_token.scopes import ApiTokenScope, type_scope
 from apps.common.models import Event
 from apps.common.types import UserResourceTypeMixin
 from main.graphql.context import Info
@@ -12,8 +12,6 @@ from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import string_field
 
 from .models import Client, Contractor, Deadline, Project, ProjectRepository
-
-CONTEXT = field_scope(ApiTokenScope.CONTEXT_READ)
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
@@ -115,12 +113,12 @@ class ProjectType(UserResourceTypeMixin):
     slack_discussion_channel = string_field(Project.slack_discussion_channel)
     slack_deployment_channel = string_field(Project.slack_deployment_channel)
 
-    stack = string_field(Project.stack, metadata=CONTEXT)
-    docs_url = string_field(Project.docs_url, metadata=CONTEXT)
-    conventions = string_field(Project.conventions, metadata=CONTEXT)
-    client_roles = string_field(Project.client_roles, metadata=CONTEXT)
-    risks = string_field(Project.risks, metadata=CONTEXT)
-    notes = string_field(Project.notes, metadata=CONTEXT)
+    stack = string_field(Project.stack)
+    docs_url = string_field(Project.docs_url)
+    conventions = string_field(Project.conventions)
+    client_roles = string_field(Project.client_roles)
+    risks = string_field(Project.risks)
+    notes = string_field(Project.notes)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
