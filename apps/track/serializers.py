@@ -141,11 +141,14 @@ class TimeEntryBatchCreateSerializer(BatchSerializerMixin, TimeEntrySerializer):
 
     user = BatchPrimaryKeyRelatedField(queryset=User.objects.all())
     client_id = StringIDField()
+    duration_adjustment = TimeDurationField(required=False, allow_null=True)
 
     class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
             "user",
             *TimeEntrySerializer.Meta.fields,
+            "duration_adjustment",
+            "is_billable",
             "billed_contract",
         )
 
@@ -172,6 +175,7 @@ class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
     """
 
     id = IntegerIDField()
+    duration_adjustment = TimeDurationField(required=False, allow_null=True)
 
     class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
@@ -183,6 +187,8 @@ class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
             "status",
             "duration",
             "start_time",
+            "duration_adjustment",
+            "is_billable",
             "billed_contract",
         )
         extra_kwargs = {

@@ -669,6 +669,36 @@ class TestApplyBatch(BatchTestCase):
         assert response["ok"] is False
         assert response["errors"][0]["messages"] == ["The batch is applied. Only a planned batch can be applied."]
 
+    def test_billable_and_duration_adjustment(self):
+        create_item = self.create_item(isBillable=False, durationAdjustment=-15)
+        update = {"id": self.gID(self.entry.pk), "isBillable": False, "duration": 60, "durationAdjustment": 30}
+        batch = self.plan_ok([create_item, {"update": update}])
+        assert self.apply(batch.pk)["ok"] is True
+        created = TimeEntry.objects.get(user=self.user, client_id=create_item["create"]["clientId"])
+        self.entry.refresh_from_db()
+        assert (created.is_billable, created.duration_adjustment) == (False, -15)
+        assert (self.entry.is_billable, self.entry.duration_adjustment) == (False, 30)
+
+        batch = self.plan_ok(
+            [{"update": {"id": self.gID(self.entry.pk), "isBillable": True, "durationAdjustment": None}}],
+        )
+        assert self.apply(batch.pk)["ok"] is True
+        self.entry.refresh_from_db()
+        assert (self.entry.is_billable, self.entry.duration_adjustment) == (True, None)
+
+        response = self.plan(
+            [
+                {"update": {"id": self.gID(self.entry.pk), "durationAdjustment": -61}},
+                {"update": {"id": self.gID(self.entry_to_delete.pk), "isBillable": None}},
+            ],
+        )
+        assert [(error["index"], error["field"]) for error in response["errors"]] == [
+            (0, "nonFieldErrors"),
+            (1, "isBillable"),
+        ]
+        response = self.plan([{"update": {"id": self.gID(self.entry.pk), "durationAdjustment": 40_000}}])
+        assert [(error["index"], error["field"]) for error in response["errors"]] == [(0, "durationAdjustment")]
+
     def test_billed_contract(self):
         contract = self.gID(self.task_2.contract_id)
         create_item = self.create_item(billedContract=contract)

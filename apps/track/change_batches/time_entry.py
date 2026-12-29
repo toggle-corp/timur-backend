@@ -17,7 +17,7 @@ from apps.track.serializers import (
 )
 from apps.user.models import User
 
-from .base import Action, BatchError, ChangeHandler, ItemInput, RestoreSources, register
+from .base import Action, BatchError, ChangeHandler, ItemInput, register
 
 
 class TimeEntryChangeHandler(ChangeHandler):
@@ -40,6 +40,8 @@ class TimeEntryChangeHandler(ChangeHandler):
         "status": "status",
         "duration": "duration",
         "startTime": "start_time",
+        "durationAdjustment": "duration_adjustment",
+        "isBillable": "is_billable",
         "billedContract": "billed_contract",
         "clientId": "client_id",
     }
@@ -77,12 +79,6 @@ class TimeEntryChangeHandler(ChangeHandler):
         if instance.task.is_archived:
             return [BatchError(item.index, "task", ["The task is archived."])]
         return []
-
-    @typing.override
-    def prepare_restore(self, item: ItemInput, instance: TimeEntry, values: dict, sources: RestoreSources, actor: User):
-        super().prepare_restore(item, instance, values, sources, actor)
-        instance.duration_adjustment = values.get("durationAdjustment")
-        instance.is_billable = values.get("isBillable", True)
 
     @typing.override
     def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:

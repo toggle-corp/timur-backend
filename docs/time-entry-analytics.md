@@ -93,7 +93,7 @@ Rows are always ordered by the group keys ascending after the requested order, s
 | `WEEKDAY` | `weekday` | ISO weekday: 1 (Monday) to 7 (Sunday) |
 | `TYPE` | `type` | `TimeEntryTypeEnum`. Empty for entries without a type |
 | `STATUS` | `status` | `TimeEntryStatusEnum` |
-| `IS_BILLABLE` | `isBillable` | Billable flag, set in Django admin |
+| `IS_BILLABLE` | `isBillable` | Billable flag, set by managers |
 
 Key fields of dimensions not in `groupBy` are `null`. Object fields (`user`, `project`, `contract`, `task`, `client`) are loaded in one query per type for the whole page.
 

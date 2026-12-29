@@ -1737,6 +1737,8 @@ input TimeEntryBatchCreateInput {
   description: String
   duration: TimeDuration
   startTime: Time
+  durationAdjustment: TimeDuration
+  isBillable: Boolean
   billedContract: ID
 }
 
@@ -1771,6 +1773,8 @@ input TimeEntryBatchUpdateInput {
   status: TimeEntryStatusEnum
   duration: TimeDuration
   startTime: Time
+  durationAdjustment: TimeDuration
+  isBillable: Boolean
   billedContract: ID
 }
 
