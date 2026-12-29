@@ -148,7 +148,12 @@ class ProjectRepository(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         constraints = [
-            models.UniqueConstraint(fields=("project", "url"), name="project_repository_unique_url"),
+            # Deferred, so one save can swap the values of two rows
+            models.UniqueConstraint(  # type: ignore[reportCallIssue]
+                fields=("project", "url"),
+                name="project_repository_unique_url",
+                deferrable=models.Deferrable.DEFERRED,  # type: ignore[reportArgumentType]
+            ),
         ]
 
     @typing.override
@@ -174,7 +179,12 @@ class ProjectSlackChannel(UserResource):
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         constraints = [
-            models.UniqueConstraint(fields=("project", "purpose"), name="project_slack_channel_unique_purpose"),
+            # Deferred, so one save can swap the values of two rows
+            models.UniqueConstraint(  # type: ignore[reportCallIssue]
+                fields=("project", "purpose"),
+                name="project_slack_channel_unique_purpose",
+                deferrable=models.Deferrable.DEFERRED,  # type: ignore[reportArgumentType]
+            ),
         ]
 
     @typing.override

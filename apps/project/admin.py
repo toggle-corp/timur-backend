@@ -108,6 +108,7 @@ class ProjectSlackChannelInline(UserResourceTabularInline):
 class ProjectRepositoryAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("url", "project__name")
     list_display = ("url", "project", "purpose", "is_active")
+    list_select_related = ("project",)
     list_filter = ("purpose", "is_active", AutocompleteFilterFactory("Project", "project"))
     autocomplete_fields = ("project",)
 
@@ -124,3 +125,4 @@ class ProjectAdmin(VersionAdmin, UserResourceAdmin):
     inlines = [ProjectRepositoryInline, ProjectSlackChannelInline]
 
     list_display = ("name", "slug", "slide_order", "tech_lead", "project_manager")
+    list_select_related = ("tech_lead", "project_manager")

@@ -46,7 +46,8 @@ class Migration(migrations.Migration):
             name="to_contract",
             field=models.ForeignKey(blank=True, help_text="Empty when the client removed the hours.", null=True, on_delete=django.db.models.deletion.PROTECT, related_name="hours_moved_in", to="track.contract"),
         ),
-        migrations.RunPython(link_contracts, migrations.RunPython.noop),
+        # Not reversible: a change between two contracts doesn't fit the old table
+        migrations.RunPython(link_contracts),
         migrations.RemoveField(
             model_name="contractchange",
             name="contract",
