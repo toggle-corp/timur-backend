@@ -31,6 +31,7 @@ class TaskFilter:
     id: strawberry.auto
     contract_id: strawberry.auto
     is_archived: strawberry.auto
+    epic_code: strawberry.auto
 
     @strawberry_django.filter_field
     def project(

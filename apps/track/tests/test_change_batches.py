@@ -264,6 +264,7 @@ class TestTaskBatch(ChangeBatchTestCase):
                     "name": "Code review",
                     "contract": str(self.contract.pk),
                     "estimatedHours": 4.5,
+                    "epicCode": None,
                     "isArchived": False,
                     "clientId": client_id,
                 },
@@ -322,6 +323,44 @@ class TestTaskBatch(ChangeBatchTestCase):
         assert response["errors"][4]["messages"] == ["The task is already changed by another item of this batch."]
         assert not ChangeBatch.objects.exists()
         assert not ChangeBatchItem.objects.exists()
+
+    def test_epic_code(self):
+        """
+        A batch sets, changes and clears the epic code. A move to another contract keeps it
+        """
+        Task.objects.filter(pk=self.task_2.pk).update(epic_code="E02")
+        create_item = self.create_task_item(epicCode="E05")
+        batch = self.planned(
+            self.plan_task(
+                [
+                    create_item,
+                    {"update": {"id": self.gID(self.task.pk), "epicCode": "E05", "contract": self.gID(self.contract_2.pk)}},
+                    {"update": {"id": self.gID(self.task_2.pk), "epicCode": None}},
+                ],
+            ),
+        )
+        response = self.apply(batch.pk)
+        assert response["ok"] is True, response
+        self.task.refresh_from_db()
+        self.task_2.refresh_from_db()
+        created = Task.objects.get(client_id=create_item["create"]["clientId"])
+        assert (created.epic_code, self.task.epic_code, self.task_2.epic_code) == ("E05", "E05", None)
+
+        batch = self.planned(
+            self.plan_task([{"update": {"id": self.gID(self.task.pk), "contract": self.gID(self.contract.pk)}}]),
+        )
+        assert self.apply(batch.pk)["ok"] is True
+        self.task.refresh_from_db()
+        assert (self.task.contract, self.task.epic_code) == (self.contract, "E05")
+
+    def test_invalid_epic_codes(self):
+        codes = ("E5", "e05", "05", "E0555", "U05", "")
+        response = self.plan_task([self.create_task_item(epicCode=code) for code in codes])
+        assert response["ok"] is False
+        assert [(error["index"], error["field"]) for error in response["errors"]] == [
+            (index, "epicCode") for index in range(len(codes))
+        ]
+        assert not ChangeBatch.objects.exists()
 
     def test_apply(self):
         create_item = self.create_task_item(estimatedHours=3)

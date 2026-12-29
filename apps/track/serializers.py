@@ -30,6 +30,8 @@ ID_RE = re.compile(r"[0-9]{1,18}")
 # Bounds of the estimated hours of a task or a contract that a batch sets
 MAX_ESTIMATED_HOURS = 1_000_000
 ESTIMATED_HOURS_KWARGS = {"min_value": 0, "max_value": MAX_ESTIMATED_HOURS}
+# No epic is null, never an empty string
+EPIC_CODE_KWARGS = {"allow_blank": False}
 
 
 def parse_id(value) -> int | None:
@@ -199,9 +201,10 @@ class TaskBatchCreateSerializer(BatchSerializerMixin):
             "name",
             "contract",
             "estimated_hours",
+            "epic_code",
             "client_id",
         )
-        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS}
+        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS, "epic_code": EPIC_CODE_KWARGS}
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
@@ -233,11 +236,13 @@ class TaskBatchUpdateSerializer(BatchSerializerMixin):
             "name",
             "contract",
             "estimated_hours",
+            "epic_code",
         )
         extra_kwargs = {
             "name": {"required": False},
             "contract": {"required": False},
             "estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "epic_code": EPIC_CODE_KWARGS,
         }
 
 

@@ -114,6 +114,7 @@ class TaskType(UserResourceTypeMixin):
     repository_id: strawberry.ID | None
 
     name = string_field(Task.name)
+    epic_code = string_field(Task.epic_code)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):

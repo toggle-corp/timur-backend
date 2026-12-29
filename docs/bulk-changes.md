@@ -137,7 +137,7 @@ query Tasks($pagination: OffsetPaginationInput) {
   private {
     tasks(filters: {contractId: {exact: "7"}}, order: {id: ASC}, pagination: $pagination) {
       count
-      items { id clientId name contractId estimatedHours isArchived }
+      items { id clientId name contractId estimatedHours epicCode isArchived }
     }
     contracts(filters: {projectId: {exact: "3"}}, order: {id: ASC}) {
       count
@@ -250,7 +250,7 @@ mutation PlanTaskBatch($data: TaskBatchPlanInput!) {
     "reason": "Split the 2027 support work into tasks",
     "clientLabel": "claude script: support-2027",
     "items": [
-      {"create": {"name": "Bug triage", "contract": "7", "estimatedHours": 40, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}},
+      {"create": {"name": "Bug triage", "contract": "7", "estimatedHours": 40, "epicCode": "E05", "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}},
       {"update": {"id": "310", "name": "Release support", "contract": "8"}},
       {"update": {"id": "311", "estimatedHours": null}},
       {"archive": {"id": "290"}},
@@ -260,11 +260,12 @@ mutation PlanTaskBatch($data: TaskBatchPlanInput!) {
 }
 ```
 
-- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional, between 0 and 1000000.
-- `update`: the task `id` plus the fields to change: `name`, `contract` (moves the task to another contract) and `estimatedHours` (`null` clears it). `clientId` can't change.
+- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional, between 0 and 1000000. `epicCode` is optional: the epic of the contract's scoping, such as `E05`.
+- `update`: the task `id` plus the fields to change: `name`, `contract` (moves the task to another contract), `estimatedHours` and `epicCode` (`null` clears them). `clientId` can't change.
 - `delete`, `archive` and `unarchive`: the task `id`.
 - `restore`: the `itemId` of a delete item.
 - Task names don't have to be unique.
+- Several tasks can have the same `epicCode`. Epic codes belong to a contract, and a move keeps the task's code: set or clear it in the same item.
 
 #### Contracts
 
@@ -480,7 +481,7 @@ Time entry:
 Task:
 
 ```json
-{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
+{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "epicCode": "E05", "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
 ```
 
 Contract:
@@ -639,6 +640,7 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
+| `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |
 | `The task is not archived.` (or `contract`) | `unarchive` on an active record |

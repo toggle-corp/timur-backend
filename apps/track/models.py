@@ -2,6 +2,7 @@ import datetime
 import typing
 
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -117,12 +118,23 @@ class ContractChange(UserResource):
         return f"{self.date}: {self.hours:+g} h"
 
 
+# The file name of an epic in the scoping repository starts with this code, e.g. E05-average-household-size.md
+validate_epic_code = RegexValidator(r"^E[0-9]{2,3}\Z", _("Use the code of the scoping epic, such as E05."))
+
+
 # TODO: Move this to project?
 class Task(UserResource):
     name = models.CharField(max_length=225)
     contract = models.ForeignKey(Contract, on_delete=models.PROTECT, related_name="tasks")
     estimated_hours = models.FloatField(null=True, blank=True)
     is_archived = models.BooleanField(default=False)
+    epic_code = models.CharField(
+        max_length=4,
+        null=True,
+        blank=True,
+        validators=[validate_epic_code],
+        help_text=_("Epic of the contract's scoping that the task belongs to, such as E05. Several tasks can share one."),
+    )
     client_id = client_id_field()
     repository = models.ForeignKey(
         ProjectRepository,

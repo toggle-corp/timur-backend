@@ -29,6 +29,7 @@ class TaskChangeHandler(ArchivableChangeHandler):
         "name": "name",
         "contract": "contract",
         "estimatedHours": "estimated_hours",
+        "epicCode": "epic_code",
         "clientId": "client_id",
     }
     # The serializer checks these, and the batch sets the users on apply
@@ -43,6 +44,7 @@ class TaskChangeHandler(ArchivableChangeHandler):
             "name": instance.name,
             "contract": str(instance.contract_id),
             "estimatedHours": instance.estimated_hours,
+            "epicCode": instance.epic_code,
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }

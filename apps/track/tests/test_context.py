@@ -237,6 +237,16 @@ class TestValidation(ScopeTestCase):
             content = self.token_query(query, [S.PROJECT_READ], variables)
             assert content["data"]["private"]["contract"] == {"scopingFolder": expected}
 
+    def test_tasks_of_an_epic(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        task = TaskFactory.create(contract=self.task.contract, epic_code="E05", **ur)
+        TaskFactory.create(contract=self.task.contract, epic_code="E06", **ur)
+        content = self.token_query(
+            'query { private { tasks(filters: {epicCode: {exact: "E05"}}) { items { id epicCode } } } }',
+            [S.PROJECT_READ],
+        )
+        assert content["data"]["private"]["tasks"]["items"] == [{"id": self.gID(task.pk), "epicCode": "E05"}]
+
     def test_slack_channels_of_a_project(self):
         ur = dict(created_by=self.user, modified_by=self.user)
         project = self.task.contract.project

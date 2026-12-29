@@ -1442,6 +1442,7 @@ input TaskBatchCreateInput {
   contract: ID!
   clientId: ID!
   estimatedHours: Float
+  epicCode: String
 }
 
 """
@@ -1471,12 +1472,14 @@ input TaskBatchUpdateInput {
   name: String
   contract: ID
   estimatedHours: Float
+  epicCode: String
 }
 
 input TaskFilter {
   id: IDBaseFilterLookup
   contractId: IDBaseFilterLookup
   isArchived: BoolBaseFilterLookup
+  epicCode: StrFilterLookup
   AND: TaskFilter
   OR: TaskFilter
   NOT: TaskFilter
@@ -1502,6 +1505,7 @@ type TaskType implements UserResourceTypeMixin {
   clientId: ID!
   repositoryId: ID
   name: String!
+  epicCode: String
   contract: ContractType!
 }
 

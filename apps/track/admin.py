@@ -79,7 +79,7 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
 
 @admin.register(Task)
 class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
-    search_fields = ("name",)
+    search_fields = ("name", "epic_code")
     list_filter = (
         AutocompleteFilterFactory("Project", "contract__project"),
         AutocompleteFilterFactory("Contract", "contract"),
@@ -87,7 +87,7 @@ class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         "is_archived",
     )
     autocomplete_fields = ("contract", "repository")
-    list_display = ("name", "created_by", "get_project", "get_contract", "is_archived")
+    list_display = ("name", "epic_code", "created_by", "get_project", "get_contract", "is_archived")
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:

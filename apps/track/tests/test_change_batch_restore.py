@@ -170,6 +170,20 @@ class TestTaskDeleteAndRestore(RestoreTestCase):
         self.applied(self.plan_task([self.restore(second_delete)]))
         assert Task.objects.filter(pk=task.pk).exists()
 
+    def test_round_trip_keeps_the_epic_code(self):
+        Task.objects.filter(pk=self.task_2.pk).update(epic_code="E05")
+        delete_batch = self.applied(self.plan_task([{"delete": self.target(self.task_2)}]))
+        self.applied(self.plan_task([self.restore(self.delete_item(delete_batch))]))
+        assert Task.objects.get(pk=self.task_2.pk).epic_code == "E05"
+
+    def test_restore_of_a_task_deleted_before_epic_codes(self):
+        delete_batch = self.applied(self.plan_task([{"delete": self.target(self.task_2)}]))
+        item = self.delete_item(delete_batch)
+        del item.before["epicCode"]
+        item.save(update_fields=("before",))
+        self.applied(self.plan_task([self.restore(item)]))
+        assert Task.objects.get(pk=self.task_2.pk).epic_code is None
+
     def test_round_trip_of_out_of_bounds_estimated_hours(self):
         """
         A task saved outside batches can hold estimated hours a batch item can't set: deleting and restoring it keeps
