@@ -1,16 +1,43 @@
 import typing
 
 from django.core.exceptions import ValidationError
+from django.core.validators import RegexValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from apps.common.models import NotArchivedFilterIndex, UserResource, client_id_field, client_id_not_blank_constraint
+from apps.user.models import User
 
 MANAGE_DEADLINES_PERM = "project.manage_deadlines"
+MANAGE_PROJECTS_PERM = "project.manage_projects"
+
+# The scoping folder of a contract is <client>/<project>/<contract>, and its GitHub label joins the same slugs with
+# hyphens: a hyphen inside a slug would make two folders share a label. The lengths keep the label
+# `contract:<client>-<project>-<contract>` within GitHub's 50 characters.
+validate_slug = RegexValidator(r"^[a-z0-9]+\Z", _("Use lower case letters and digits only."))
+SLUG_HELP = _("Part of the scoping folder and the GitHub label of its contracts: changing it means renaming both.")
+
+validate_slack_channel = RegexValidator(
+    r"^[CG][A-Z0-9]{8,}\Z",
+    _("Use the channel ID, such as C0123456789, not its name."),
+)
+SLACK_CHANNEL_HELP = _("Channel ID, at the bottom of the channel's details in Slack.")
 
 
 class Client(UserResource):
     name = models.CharField(max_length=225)
+    slug = models.CharField(
+        max_length=10,
+        null=True,
+        blank=True,
+        unique=True,
+        validators=[validate_slug],
+        help_text=SLUG_HELP,
+    )
+    is_internal = models.BooleanField(
+        default=False,
+        help_text=_("The organisation itself; its projects are not billed to a client"),
+    )
 
     @typing.override
     def __str__(self):
@@ -28,6 +55,13 @@ class Contractor(UserResource):
 class Project(UserResource):
     name = models.CharField(max_length=225)
     short_name = models.CharField(max_length=10)
+    slug = models.CharField(
+        max_length=12,
+        null=True,
+        blank=True,
+        validators=[validate_slug],
+        help_text=SLUG_HELP,
+    )
     description = models.TextField(blank=True)
     # TODO: Validate image size for optimal performance
     logo = models.ImageField(
@@ -54,16 +88,93 @@ class Project(UserResource):
         default=0,
         help_text=_("Used to order projects in daily stand-up slides"),
     )
+    tech_lead = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tech_lead_projects",
+    )
+    project_manager = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="managed_projects",
+    )
+
+    slack_discussion_channel = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        validators=[validate_slack_channel],
+        help_text=SLACK_CHANNEL_HELP,
+    )
+    slack_deployment_channel = models.CharField(
+        max_length=20,
+        null=True,
+        blank=True,
+        validators=[validate_slack_channel],
+        help_text=SLACK_CHANNEL_HELP,
+    )
+
+    # Context for people and agents working on the project
+    stack = models.TextField(blank=True, help_text=_("Languages, frameworks, services and infrastructure."))
+    docs_url = models.URLField(blank=True, max_length=500, help_text=_("Where the project's documentation lives."))
+    conventions = models.TextField(
+        blank=True,
+        help_text=_("How the team works on this project: branches, reviews, releases, environments."),
+    )
+    client_roles = models.TextField(
+        blank=True,
+        help_text=_("Roles on the client side and what each decides. Roles only, no personal details."),
+    )
+    risks = models.TextField(blank=True, help_text=_("Known risks and fragile areas."))
+    notes = models.TextField(blank=True)
 
     project_client_id: int
     contractor_id: int
+    tech_lead_id: int | None
+    project_manager_id: int | None
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         indexes = [NotArchivedFilterIndex]
+        constraints = [
+            models.UniqueConstraint(fields=("project_client", "slug"), name="project_client_unique_slug"),
+        ]
+        permissions = [
+            ("manage_projects", _("Can plan and apply bulk project changes through the API")),
+        ]
 
     @typing.override
     def __str__(self):
         return self.name
+
+
+class ProjectRepository(UserResource):
+    class Purpose(models.IntegerChoices):
+        FRONTEND = 1, _("Frontend")
+        BACKEND = 2, _("Backend")
+        MOBILE = 3, _("Mobile")
+        INFRA = 4, _("Infrastructure")
+        DOCS = 5, _("Documentation")
+        OTHER = 6, _("Other")
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="repositories")
+    url = models.URLField(max_length=500)
+    purpose = models.PositiveSmallIntegerField(choices=Purpose.choices, default=Purpose.OTHER)
+    is_active = models.BooleanField(default=True)
+
+    project_id: int
+
+    class Meta:  # type: ignore [reportIncompatibleVariableOverride]
+        constraints = [
+            models.UniqueConstraint(fields=("project", "url"), name="project_repository_unique_url"),
+        ]
+
+    @typing.override
+    def __str__(self):
+        return self.url
 
 
 class Deadline(UserResource):

@@ -1,1 +1,4 @@
 - MFA: https://django-mfa.readthedocs.io/en/latest/
+- Allocation: planned hours per person, project and week, to compare plan and actual and to see who is free next month.
+- `process_not_done_time_entries`: the check for an existing copy doesn't filter by user, so a DOING entry may not be copied to the next day when a colleague has a TODO entry with the same type and description. Confirm with a test, then add `user` to the filter.
+- Month lock: lock a month's time entries once invoiced, so invoice hours can't change afterwards.

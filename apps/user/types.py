@@ -1,4 +1,5 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
@@ -15,6 +16,16 @@ from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import string_field
 
 from .models import User
+
+
+@type_scope(ApiTokenScope.USER_CONTEXT_READ)
+@strawberry_django.type(User)
+class UserContextType:
+    focus_areas = string_field(User.focus_areas)
+    skills = string_field(User.skills)
+    growing_into = string_field(User.growing_into)
+    responsibilities = string_field(User.responsibilities)
+    notes = string_field(User.notes)
 
 
 @type_scope(ApiTokenScope.USER_READ)
@@ -51,10 +62,28 @@ class UserBaseType:
     ) -> JournalWorkFromHomeTypeEnum | None:  # type: ignore[reportInvalidTypeForm]
         return await info.context.dl.journal.load_user_work_from_home_today.load(user.pk)
 
+    @strawberry.field(
+        description="Null for users who are not the person and can't view the context of others",
+        metadata=field_scope(ApiTokenScope.USER_CONTEXT_READ),
+    )
+    async def context(self, user: strawberry.Parent[User], info: Info) -> UserContextType | None:
+        allowed = await sync_to_async(user.context_visible_to)(info.context.request.user)
+        return typing.cast("UserContextType", user) if allowed else None
+
 
 @type_scope(ApiTokenScope.USER_READ)
 @strawberry_django.type(User)
-class UserType(UserBaseType): ...
+class UserType(UserBaseType):
+    is_active: strawberry.auto
+    joined_on: strawberry.auto
+    left_on: strawberry.auto
+
+    slack_user_id = string_field(User.slack_user_id)
+    github_username = string_field(User.github_username)  # type: ignore[reportArgumentType]
+
+    @strawberry.field(description="Day and month of the birthday, as MM-DD")
+    def birthday(self, user: strawberry.Parent[User]) -> str | None:
+        return user.birthday and f"{user.birthday:%m-%d}"
 
 
 @type_scope(ScopeTag.ROOT)

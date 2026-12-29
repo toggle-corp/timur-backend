@@ -119,6 +119,12 @@ class GroupScopeTestCase(CalendarAndQuoteTestCase):
                 "Only users who can manage contracts can access this",
             ),
             (
+                "Project",
+                S.PROJECT_WRITE,
+                {"update": {"id": self.gID(self.contract_2.project_id), "name": "Renamed"}},
+                "Only users who can manage projects can access this",
+            ),
+            (
                 "Deadline",
                 S.DEADLINE_WRITE,
                 {"update": {"id": self.gID(self.deadline.pk), "name": "Renamed"}},

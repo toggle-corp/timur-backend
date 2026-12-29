@@ -13,6 +13,7 @@ from .change_batches import HANDLERS, BatchError, ChangeHandler, apply_batch, di
 from .change_batches.contract import contract_handler
 from .change_batches.deadline import deadline_handler
 from .change_batches.event import event_handler
+from .change_batches.project import project_handler
 from .change_batches.quote import quote_handler
 from .change_batches.task import task_handler
 from .change_batches.time_entry import time_entry_handler
@@ -22,6 +23,7 @@ from .permissions import (
     contract_managers_only,
     deadline_managers_only,
     event_managers_only,
+    project_managers_only,
     quote_managers_only,
     task_managers_only,
     time_entry_managers_only,
@@ -33,6 +35,7 @@ from .serializers import (
     DeadlineBatchUpdateSerializer,
     EventBatchCreateSerializer,
     EventBatchUpdateSerializer,
+    ProjectBatchUpdateSerializer,
     QuoteBatchCreateSerializer,
     QuoteBatchUpdateSerializer,
     TaskBatchCreateSerializer,
@@ -53,6 +56,7 @@ TaskBatchCreateInput = convert_serializer_to_type(TaskBatchCreateSerializer, nam
 TaskBatchUpdateInput = convert_serializer_to_type(TaskBatchUpdateSerializer, name="TaskBatchUpdateInput")
 ContractBatchCreateInput = convert_serializer_to_type(ContractBatchCreateSerializer, name="ContractBatchCreateInput")
 ContractBatchUpdateInput = convert_serializer_to_type(ContractBatchUpdateSerializer, name="ContractBatchUpdateInput")
+ProjectBatchUpdateInput = convert_serializer_to_type(ProjectBatchUpdateSerializer, name="ProjectBatchUpdateInput")
 DeadlineBatchCreateInput = convert_serializer_to_type(DeadlineBatchCreateSerializer, name="DeadlineBatchCreateInput")
 DeadlineBatchUpdateInput = convert_serializer_to_type(DeadlineBatchUpdateSerializer, name="DeadlineBatchUpdateInput")
 EventBatchCreateInput = convert_serializer_to_type(EventBatchCreateSerializer, name="EventBatchCreateInput")
@@ -132,6 +136,18 @@ class ContractBatchItemInput:
 class ContractBatchPlanInput:
     reason: str
     items: list[ContractBatchItemInput] = strawberry.field(description=ITEMS_DESCRIPTION)
+    client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
+
+
+@strawberry.input
+class ProjectBatchItemInput:
+    update: ProjectBatchUpdateInput  # type: ignore[reportInvalidTypeForm]
+
+
+@strawberry.input
+class ProjectBatchPlanInput:
+    reason: str
+    items: list[ProjectBatchItemInput] = strawberry.field(description=ITEMS_DESCRIPTION)
     client_label: str | None = strawberry.field(default=strawberry.UNSET, description=CLIENT_LABEL_DESCRIPTION)
 
 
@@ -282,6 +298,14 @@ class PrivateMutation:
     )
     async def plan_contract_batch(self, data: ContractBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
         return await _plan(contract_handler, data, info)
+
+    @strawberry.mutation(
+        description="Validate changes to projects and store them as a planned batch",
+        extensions=[project_managers_only()],
+        metadata=field_scope(ApiTokenScope.PROJECT_WRITE),
+    )
+    async def plan_project_batch(self, data: ProjectBatchPlanInput, info: Info) -> ChangeBatchMutationResponseType:
+        return await _plan(project_handler, data, info)
 
     @strawberry.mutation(
         description="Validate changes to deadlines and store them as a planned batch",

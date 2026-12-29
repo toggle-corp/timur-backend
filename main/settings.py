@@ -302,6 +302,9 @@ USE_I18N = True
 
 USE_TZ = True
 
+# The contract form in the admin posts every task of the contract, with several fields each
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 20_000
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/4.2/howto/static-files/

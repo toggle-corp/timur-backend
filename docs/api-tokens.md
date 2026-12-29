@@ -99,16 +99,18 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `project:read` | Clients, contractors, projects, contracts, tasks, deadlines |
 | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
 | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
+| `project:write` | `planProjectBatch`, and `applyChangeBatch` / `discardChangeBatch` for project batches. Includes `project:read` |
 | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
-| `user:read` | Profiles of all users (`UserType`) |
+| `user:read` | Profiles of all users (`UserType`), with joining and leaving dates, day and month of the birthday, Slack id and GitHub username |
 | `event:read` | Events and holidays |
 | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
 | `quote:read` | Stand-up quotes (`quotes`, `QuoteType`) |
 | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
-| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
+| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Also the `billing` of time entries, for users who can manage all of them. Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
-| `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
+| `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage. |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
+| `user_context:read` | Context of people: `context { focusAreas skills growingInto responsibilities notes }` on `UserType` and `me`. Your own always; other people's only with the `user.view_user_context` permission, else `null` |
 
 Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
 
@@ -118,12 +120,13 @@ Some scopes only work when the token's user has a permission (superusers have th
 | `time_entry:read` (`timeEntries`), `time_entry:write` | `track.manage_all_time_entries` | Project Manager | "Only users who can manage all time entries can access this" |
 | `task:write` | `track.manage_tasks` | Project Manager | "Only users who can manage tasks can access this" |
 | `contract:write` | `track.manage_contracts` | Project Manager | "Only users who can manage contracts can access this" |
+| `project:write` | `project.manage_projects` | Project Manager | "Only users who can manage projects can access this" |
 | `deadline:write` | `project.manage_deadlines` | Project Manager | "Only users who can manage deadlines can access this" |
 | `event:write` | `common.manage_events` | Project Manager | "Only users who can manage events can access this" |
 | `quote:write` | `standup.manage_quotes` | Project Manager, Quote Manager | "Only users who can manage quotes can access this" |
-| `change_audit:read` | Any of the six | Project Manager (every kind), Quote Manager (quotes) | "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" |
+| `change_audit:read` | Any of the seven | Project Manager (every kind), Quote Manager (quotes) | "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" |
 
-`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of the six write scopes gets `missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
+`applyChangeBatch` and `discardChangeBatch` take the write scope of the batch's kind, checked once the batch is loaded. A token with none of the seven write scopes gets `missing scope: one of contract:write, deadline:write, event:write, project:write, quote:write, task:write, time_entry:write`. See [bulk-changes.md](bulk-changes.md) and [time-entry-analytics.md](time-entry-analytics.md).
 
 `leave:read` is a separate scope: `journal:read` keeps covering only your own journal, so tokens created before `leave:read` existed can't read other users' leave.
 
@@ -131,7 +134,7 @@ Some scopes only work when the token's user has a permission (superusers have th
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.
-- `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`).
+- `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`, `context` needs `user_context:read`).
 - Session only (token requests get an error):
   - token management: `myApiTokens`, `createApiToken`, `revokeApiToken`
   - session: `public.login`, `public.logout`, `me.loginExpire`

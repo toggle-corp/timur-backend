@@ -17,6 +17,7 @@ enum ApiTokenScopeEnum {
   JOURNAL_READ
   JOURNAL_WRITE
   PROJECT_READ
+  PROJECT_WRITE
   TASK_WRITE
   CONTRACT_WRITE
   DEADLINE_WRITE
@@ -29,6 +30,7 @@ enum ApiTokenScopeEnum {
   TIME_ENTRY_WRITE
   CHANGE_AUDIT_READ
   LEAVE_READ
+  USER_CONTEXT_READ
 }
 
 enum ApiTokenStatusEnum {
@@ -67,8 +69,11 @@ type AppEnumCollection {
   ChangeBatchAppliedAuthMethod: [AppEnumCollectionChangeBatchAppliedAuthMethod!]!
   ChangeBatchItemKind: [AppEnumCollectionChangeBatchItemKind!]!
   ChangeBatchItemAction: [AppEnumCollectionChangeBatchItemAction!]!
+  ContractKind: [AppEnumCollectionContractKind!]!
+  ContractStatus: [AppEnumCollectionContractStatus!]!
   JournalLeaveType: [AppEnumCollectionJournalLeaveType!]!
   JournalWfhType: [AppEnumCollectionJournalWfhType!]!
+  ProjectRepositoryPurpose: [AppEnumCollectionProjectRepositoryPurpose!]!
   ApiTokenScopes: [AppEnumCollectionApiTokenScopes!]!
   ApiTokenStatus: [AppEnumCollectionApiTokenStatus!]!
   ApiTokenAllowedNetworks: [AppEnumCollectionApiTokenAllowedNetworks!]!
@@ -125,6 +130,16 @@ type AppEnumCollectionChangeBatchState {
   label: String!
 }
 
+type AppEnumCollectionContractKind {
+  key: ContractKindEnum!
+  label: String!
+}
+
+type AppEnumCollectionContractStatus {
+  key: ContractStatusEnum!
+  label: String!
+}
+
 type AppEnumCollectionEventType {
   key: EventTypeEnum!
   label: String!
@@ -137,6 +152,11 @@ type AppEnumCollectionJournalLeaveType {
 
 type AppEnumCollectionJournalWfhType {
   key: JournalWorkFromHomeTypeEnum!
+  label: String!
+}
+
+type AppEnumCollectionProjectRepositoryPurpose {
+  key: ProjectRepositoryPurposeEnum!
   label: String!
 }
 
@@ -287,6 +307,7 @@ enum ChangeBatchKindEnum {
   DEADLINE
   EVENT
   QUOTE
+  PROJECT
 }
 
 type ChangeBatchMutationResponseType {
@@ -428,7 +449,9 @@ type ClientType implements UserResourceTypeMixin {
   createdBy: UserType!
   modifiedBy: UserType!
   id: ID!
+  isInternal: Boolean!
   name: String!
+  slug: String
 }
 
 type ClientTypeCountList {
@@ -444,6 +467,18 @@ input ContractBatchCreateInput {
   clientId: ID!
   description: String
   totalEstimatedHours: Float
+  actualHours: Float
+  slug: String
+  kind: ContractKindEnum
+  status: ContractStatusEnum
+  startDate: Date
+  endDate: Date
+  isCatchAll: Boolean
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
 }
 
 """
@@ -474,6 +509,31 @@ input ContractBatchUpdateInput {
   project: ID
   description: String
   totalEstimatedHours: Float
+  actualHours: Float
+  slug: String
+  kind: ContractKindEnum
+  status: ContractStatusEnum
+  startDate: Date
+  endDate: Date
+  isCatchAll: Boolean
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
+}
+
+type ContractChangeType implements UserResourceTypeMixin {
+  createdAt: DateTime!
+  modifiedAt: DateTime!
+  createdBy: UserType!
+  modifiedBy: UserType!
+  id: ID!
+  fromContractId: ID
+  toContractId: ID
+  date: Date!
+  hours: Float!
+  description: String!
 }
 
 input ContractFilter {
@@ -486,10 +546,24 @@ input ContractFilter {
   DISTINCT: Boolean
 }
 
+enum ContractKindEnum {
+  TIME_AND_MATERIALS
+  FIXED_PRICE
+  RETAINER
+}
+
 input ContractOrder {
   id: Ordering
   name: Ordering
   createdAt: Ordering
+}
+
+enum ContractStatusEnum {
+  PROPOSED
+  ACTIVE
+  ON_HOLD
+  DONE
+  LOST
 }
 
 type ContractType implements UserResourceTypeMixin {
@@ -502,12 +576,41 @@ type ContractType implements UserResourceTypeMixin {
   totalEstimatedHours: Float
   isArchived: Boolean!
   clientId: ID!
+  startDate: Date
+  endDate: Date
+
+  """Hours in the signed contract, not the hours worked"""
+  actualHours: Float
+  isCatchAll: Boolean!
   name: String!
   description: String
+  slug: String
+  kind: ContractKindEnum
+  kindDisplay: String
+  status: ContractStatusEnum
+  statusDisplay: String
+  scope: String
+  outOfScope: String
+  definitionOfDone: String
+  clientExpectations: String
+  notes: String
   project: ProjectType!
 
   """Sum of all task's estimated hours under this contract"""
   totalTasksEstimatedHours: Float!
+
+  """
+  <client>/<project>/<contract> in the scoping repository; null until all three have a slug
+  """
+  scopingFolder: String
+
+  """
+  Actual hours, plus the hours moved in, minus the hours moved out; null without actual hours
+  """
+  adjustedHours: Float
+
+  """Hours moved in or out of the contract, oldest first"""
+  changes: [ContractChangeType!]!
 }
 
 type ContractTypeCountList {
@@ -1022,6 +1125,9 @@ type PrivateMutation {
   """Validate changes to contracts and store them as a planned batch"""
   planContractBatch(data: ContractBatchPlanInput!): ChangeBatchMutationResponseType!
 
+  """Validate changes to projects and store them as a planned batch"""
+  planProjectBatch(data: ProjectBatchPlanInput!): ChangeBatchMutationResponseType!
+
   """Validate changes to deadlines and store them as a planned batch"""
   planDeadlineBatch(data: DeadlineBatchPlanInput!): ChangeBatchMutationResponseType!
 
@@ -1132,6 +1238,39 @@ type PrivateQuery {
   id: ID!
 }
 
+input ProjectBatchItemInput {
+  update: ProjectBatchUpdateInput!
+}
+
+input ProjectBatchPlanInput {
+  reason: String!
+
+  """At most 1000 items"""
+  items: [ProjectBatchItemInput!]!
+
+  """Free text to identify the script or tool that planned the batch"""
+  clientLabel: String
+}
+
+input ProjectBatchUpdateInput {
+  id: ID!
+  name: String
+  shortName: String
+  slug: String
+  description: String
+  projectClient: ID
+  techLead: ID
+  projectManager: ID
+  slackDiscussionChannel: String
+  slackDeploymentChannel: String
+  stack: String
+  docsUrl: String
+  conventions: String
+  clientRoles: String
+  risks: String
+  notes: String
+}
+
 input ProjectFilter {
   id: IDBaseFilterLookup
   projectClient: DjangoModelFilterInput
@@ -1147,6 +1286,28 @@ input ProjectOrder {
   name: Ordering
 }
 
+enum ProjectRepositoryPurposeEnum {
+  FRONTEND
+  BACKEND
+  MOBILE
+  INFRA
+  DOCS
+  OTHER
+}
+
+type ProjectRepositoryType implements UserResourceTypeMixin {
+  createdAt: DateTime!
+  modifiedAt: DateTime!
+  createdBy: UserType!
+  modifiedBy: UserType!
+  id: ID!
+  projectId: ID!
+  isActive: Boolean!
+  url: String!
+  purpose: ProjectRepositoryPurposeEnum!
+  purposeDisplay: String!
+}
+
 type ProjectType implements UserResourceTypeMixin {
   createdAt: DateTime!
   modifiedAt: DateTime!
@@ -1158,12 +1319,39 @@ type ProjectType implements UserResourceTypeMixin {
   slideOrder: Int!
   projectClientId: ID!
   contractorId: ID!
+  techLeadId: ID
+  projectManagerId: ID
   name: String!
   shortName: String!
+  slug: String
   description: String
+  slackDiscussionChannel: String
+  slackDeploymentChannel: String
+  stack: String
+  docsUrl: String
+  conventions: String
+  clientRoles: String
+  risks: String
+  notes: String
   projectClient: ClientType!
   contractor: ContractorType!
   deadlines: [DeadlineType!]!
+
+  """
+  Actual hours of the project's contracts. Leaves out archived, proposed, lost and catch-all contracts; null when none of the others has actual hours
+  """
+  totalActualHours: Float
+
+  """Adjusted hours of the contracts that `totalActualHours` counts"""
+  totalAdjustedHours: Float
+
+  """
+  Number of contracts that `totalActualHours` would count, but that have no actual hours yet
+  """
+  contractsWithoutHours: Int!
+
+  """Repositories of the project, active ones first"""
+  repositories: [ProjectRepositoryType!]!
 }
 
 type ProjectTypeCountList {
@@ -1311,6 +1499,7 @@ input TaskBatchCreateInput {
   contract: ID!
   clientId: ID!
   estimatedHours: Float
+  epicCode: String
 }
 
 """
@@ -1340,12 +1529,14 @@ input TaskBatchUpdateInput {
   name: String
   contract: ID
   estimatedHours: Float
+  epicCode: String
 }
 
 input TaskFilter {
   id: IDBaseFilterLookup
   contractId: IDBaseFilterLookup
   isArchived: BoolBaseFilterLookup
+  epicCode: StrFilterLookup
   AND: TaskFilter
   OR: TaskFilter
   NOT: TaskFilter
@@ -1369,7 +1560,9 @@ type TaskType implements UserResourceTypeMixin {
   isArchived: Boolean!
   contractId: ID!
   clientId: ID!
+  repositoryId: ID
   name: String!
+  epicCode: String
   contract: ContractType!
 }
 
@@ -1397,6 +1590,11 @@ enum TimeEntryAggregateGroupByEnum {
 
   """Contract of the task"""
   CONTRACT
+
+  """
+  Contract the client is billed for: the entry's billed contract, else the contract of the task
+  """
+  BILLED_CONTRACT
   TASK
 
   """Client of the project"""
@@ -1465,6 +1663,7 @@ type TimeEntryAggregateRowType {
   department: UserDepartmentTypeEnum
   projectId: ID
   contractId: ID
+  billedContractId: ID
   taskId: ID
   clientId: ID
   date: Date
@@ -1522,6 +1721,9 @@ input TimeEntryBatchCreateInput {
   description: String
   duration: TimeDuration
   startTime: Time
+  durationAdjustment: TimeDuration
+  isBillable: Boolean
+  billedContract: ID
 }
 
 input TimeEntryBatchDeleteInput {
@@ -1555,6 +1757,21 @@ input TimeEntryBatchUpdateInput {
   status: TimeEntryStatusEnum
   duration: TimeDuration
   startTime: Time
+  durationAdjustment: TimeDuration
+  isBillable: Boolean
+  billedContract: ID
+}
+
+type TimeEntryBillingType {
+  isBillable: Boolean!
+
+  """Minutes added to or removed from the duration when reporting"""
+  durationAdjustment: TimeDuration
+
+  """
+  The contract the client is billed for; null when it is the contract of the task
+  """
+  billedContractId: ID
 }
 
 input TimeEntryBulkCreateInput {
@@ -1668,6 +1885,11 @@ type TimeEntryType implements ClientIdMixin {
   description: String
   user: UserType!
   task: TaskType!
+
+  """
+  Null for users who can't manage all time entries, also on their own entries
+  """
+  billing: TimeEntryBillingType
 }
 
 type TimeEntryTypeBulkMutationResponseType {
@@ -1743,6 +1965,19 @@ interface UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
+}
+
+type UserContextType {
+  focusAreas: String
+  skills: String
+  growingInto: String
+  responsibilities: String
+  notes: String
 }
 
 enum UserDepartmentTypeEnum {
@@ -1774,6 +2009,11 @@ type UserMeType implements UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
   email: String!
   isStaff: Boolean!
   isSuperuser: Boolean!
@@ -1810,6 +2050,19 @@ type UserType implements UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
+  isActive: Boolean!
+  joinedOn: Date
+  leftOn: Date
+  slackUserId: String
+  githubUsername: String
+
+  """Day and month of the birthday, as MM-DD"""
+  birthday: String
 }
 
 type UserTypeCountList {

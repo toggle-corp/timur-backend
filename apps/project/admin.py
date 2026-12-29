@@ -8,16 +8,17 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
-from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, VersionAdmin
+from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, UserResourceTabularInline, VersionAdmin
 from apps.common.tasks import sync_rows_with_google_calendar
 
-from .models import Client, Contractor, Deadline, Project
+from .models import Client, Contractor, Deadline, Project, ProjectRepository
 
 
 @admin.register(Client)
 class ClientAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
-    list_display = ("name",)
+    list_display = ("name", "slug", "is_internal")
+    list_filter = ("is_internal",)
 
 
 @admin.register(Contractor)
@@ -91,6 +92,21 @@ class DeadlineAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
             )
 
 
+class ProjectRepositoryInline(UserResourceTabularInline):
+    model = ProjectRepository
+    ordering = ("pk",)
+    extra = 0
+
+
+@admin.register(ProjectRepository)
+class ProjectRepositoryAdmin(VersionAdmin, UserResourceAdmin):
+    search_fields = ("url", "project__name")
+    list_display = ("url", "project", "purpose", "is_active")
+    list_select_related = ("project",)
+    list_filter = ("purpose", "is_active", AutocompleteFilterFactory("Project", "project"))
+    autocomplete_fields = ("project",)
+
+
 @admin.register(Project)
 class ProjectAdmin(VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
@@ -99,5 +115,8 @@ class ProjectAdmin(VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Client", "project_client"),
         AutocompleteFilterFactory("Contractor", "contractor"),
     )
+    autocomplete_fields = ("tech_lead", "project_manager")
+    inlines = [ProjectRepositoryInline]
 
-    list_display = ("name", "slide_order")
+    list_display = ("name", "slug", "slide_order", "tech_lead", "project_manager")
+    list_select_related = ("tech_lead", "project_manager")

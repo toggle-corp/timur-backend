@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from apps.common.models import Event
 from apps.common.serializers import TempClientIdMixin
-from apps.project.models import Deadline
+from apps.project.models import Deadline, Project
 from apps.standup.models import Quote
 from apps.user.models import User
 from utils.strawberry.serializers import (
@@ -30,6 +30,10 @@ ID_RE = re.compile(r"[0-9]{1,18}")
 # Bounds of the estimated hours of a task or a contract that a batch sets
 MAX_ESTIMATED_HOURS = 1_000_000
 ESTIMATED_HOURS_KWARGS = {"min_value": 0, "max_value": MAX_ESTIMATED_HOURS}
+# No epic is null, never an empty string
+EPIC_CODE_KWARGS = {"allow_blank": False}
+# No slug is null, never an empty string
+SLUG_KWARGS = {"allow_blank": False, "required": False}
 
 
 def parse_id(value) -> int | None:
@@ -137,11 +141,15 @@ class TimeEntryBatchCreateSerializer(BatchSerializerMixin, TimeEntrySerializer):
 
     user = BatchPrimaryKeyRelatedField(queryset=User.objects.all())
     client_id = StringIDField()
+    duration_adjustment = TimeDurationField(required=False, allow_null=True)
 
     class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
             "user",
             *TimeEntrySerializer.Meta.fields,
+            "duration_adjustment",
+            "is_billable",
+            "billed_contract",
         )
 
     def validate_client_id(self, client_id: str) -> str:
@@ -167,6 +175,7 @@ class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
     """
 
     id = IntegerIDField()
+    duration_adjustment = TimeDurationField(required=False, allow_null=True)
 
     class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
         fields = (
@@ -178,6 +187,9 @@ class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
             "status",
             "duration",
             "start_time",
+            "duration_adjustment",
+            "is_billable",
+            "billed_contract",
         )
         extra_kwargs = {
             "task": {"required": False},
@@ -199,9 +211,10 @@ class TaskBatchCreateSerializer(BatchSerializerMixin):
             "name",
             "contract",
             "estimated_hours",
+            "epic_code",
             "client_id",
         )
-        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS}
+        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS, "epic_code": EPIC_CODE_KWARGS}
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
@@ -233,12 +246,46 @@ class TaskBatchUpdateSerializer(BatchSerializerMixin):
             "name",
             "contract",
             "estimated_hours",
+            "epic_code",
         )
         extra_kwargs = {
             "name": {"required": False},
             "contract": {"required": False},
             "estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "epic_code": EPIC_CODE_KWARGS,
         }
+
+    @typing.override
+    def validate(self, attrs: dict) -> dict:
+        """
+        A task that moves to another project loses its repository, which belongs to the old one
+        """
+        task = typing.cast("Task | None", self.instance)
+        repository = task.repository if task else None
+        if repository and "contract" in attrs and attrs["contract"].project_id != repository.project_id:
+            attrs["repository"] = None
+        return attrs
+
+
+# What a batch can set on a contract, on create and on update
+CONTRACT_FIELDS = (
+    "name",
+    "project",
+    "description",
+    "total_estimated_hours",
+    "actual_hours",
+    "slug",
+    "kind",
+    "status",
+    "start_date",
+    "end_date",
+    "is_catch_all",
+    "scope",
+    "out_of_scope",
+    "definition_of_done",
+    "client_expectations",
+    "notes",
+)
 
 
 class ContractBatchCreateSerializer(BatchSerializerMixin):
@@ -250,14 +297,14 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
 
     class Meta:  # type: ignore[reportIncompatibleVariab]
         model = Contract
-        fields = (
-            "name",
-            "project",
-            "description",
-            "total_estimated_hours",
-            "client_id",
-        )
-        extra_kwargs = {"total_estimated_hours": ESTIMATED_HOURS_KWARGS}
+        fields = (*CONTRACT_FIELDS, "client_id")
+        extra_kwargs = {
+            "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "actual_hours": ESTIMATED_HOURS_KWARGS,
+            "slug": SLUG_KWARGS,
+        }
+        # The batch checks that the slug is unique, on plan and on apply
+        validators = []
 
     def validate_client_id(self, client_id: str) -> str:
         validate_ulid(client_id)
@@ -266,8 +313,8 @@ class ContractBatchCreateSerializer(BatchSerializerMixin):
 
 class ContractBatchRestoreSerializer(ContractBatchCreateSerializer):
     """
-    The values of a contract that a batch restores. A stored contract can hold total estimated hours out of the
-    bounds, e.g. one saved in Django admin
+    The values of a contract that a batch restores. A stored contract can hold hours out of the bounds, e.g. one
+    saved in Django admin
     """
 
     class Meta(ContractBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
@@ -284,18 +331,52 @@ class ContractBatchUpdateSerializer(BatchSerializerMixin):
 
     class Meta:  # type: ignore[reportIncompatibleVariab]
         model = Contract
-        fields = (
-            "id",
-            "name",
-            "project",
-            "description",
-            "total_estimated_hours",
-        )
+        fields = ("id", *CONTRACT_FIELDS)
         extra_kwargs = {
             "name": {"required": False},
             "project": {"required": False},
             "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
+            "actual_hours": ESTIMATED_HOURS_KWARGS,
+            "slug": SLUG_KWARGS,
         }
+        validators = []
+
+
+class ProjectBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing project. Only used to validate: the batch writes the project.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Project
+        fields = (
+            "id",
+            "name",
+            "short_name",
+            "slug",
+            "description",
+            "project_client",
+            "tech_lead",
+            "project_manager",
+            "slack_discussion_channel",
+            "slack_deployment_channel",
+            "stack",
+            "docs_url",
+            "conventions",
+            "client_roles",
+            "risks",
+            "notes",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "short_name": {"required": False},
+            "slug": SLUG_KWARGS,
+            "project_client": {"required": False},
+        }
+        # The batch checks that the slug is unique, on plan and on apply
+        validators = []
 
 
 class DeadlineBatchCreateSerializer(BatchSerializerMixin):

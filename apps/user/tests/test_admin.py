@@ -1,3 +1,4 @@
+import datetime
 import typing
 
 import pytest
@@ -298,3 +299,50 @@ class TestUserAdminForSuperusers(UserAdminTestCase):
         response = self.client.post(reverse("admin:user_user_delete", args=[added.pk]), {"post": "yes"})
         assert response.status_code == 302, response.content
         assert not User.objects.filter(pk=added.pk).exists()
+
+
+class TestPrivateFields(UserAdminTestCase):
+    """
+    The context and the birthday of a person, for the person and for users with `view_user_context`
+    """
+
+    @typing.override
+    def setUp(self):
+        super().setUp()
+        self.person = UserFactory.create(notes="Plans a sabbatical", birthday=datetime.date(1987, 3, 9))
+
+    def page(self, viewer: User, person: User) -> str:
+        self.client.force_login(viewer)
+        response = self.client.get(reverse("admin:user_user_change", args=[person.pk]))
+        assert response.status_code == 200
+        return response.content.decode()
+
+    def test_change_page(self):
+        manager = self.project_manager
+        hidden = self.page(manager, self.person)
+        assert "Plans a sabbatical" not in hidden
+        assert "1987" not in hidden
+        assert self.person.email in hidden
+
+        manager.user_permissions.add(Permission.objects.get(codename="view_user_context"))
+        User.objects.filter(pk=self.project_manager.pk).update(notes="My own notes")
+        for viewer in (User.objects.get(pk=manager.pk), self.superuser):
+            shown = self.page(viewer, self.person)
+            assert "Plans a sabbatical" in shown
+            assert "1987" in shown
+        manager.user_permissions.clear()
+        assert "My own notes" in self.page(User.objects.get(pk=manager.pk), manager)
+
+    def test_change_with_dates_in_the_wrong_order(self):
+        """
+        A form that shows the dates read only reports them without a field
+        """
+        dates = {"joined_on": datetime.date(2025, 3, 4), "left_on": datetime.date(2024, 2, 1)}
+        User.objects.filter(pk=self.person.pk).update(**dates)
+        self.person.refresh_from_db()
+        self.client.force_login(self.project_manager)
+        url = reverse("admin:user_user_change", args=[self.person.pk])
+        response = self.client.post(url, change_data(self.person, first_name="Asha"))
+        assert response.status_code == 200
+        errors = response.context["adminform"].form.non_field_errors()
+        assert errors == ["The leaving date can't be before the joining date."]

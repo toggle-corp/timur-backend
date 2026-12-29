@@ -14,7 +14,7 @@ from django.http import HttpRequest
 
 from apps.api_token.scopes import ApiTokenScope
 from apps.project.models import Deadline
-from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, ChangeBatchItem, Contract, TimeEntry
+from apps.track.models import MANAGE_CONTRACTS_PERM, ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
 from apps.track.permissions import CONTRACT_PERMISSION_MESSAGE
 from apps.track.serializers import (
     ContractBatchCreateSerializer,
@@ -24,9 +24,21 @@ from apps.track.serializers import (
 from apps.user.models import User
 
 from .archivable import ArchivableChangeHandler
-from .base import NON_FIELD, Action, BatchApplyFailedError, BatchError, BuiltItem, FollowOnItem, ItemInput, register
+from .base import (
+    NON_FIELD,
+    Action,
+    BatchApplyFailedError,
+    BatchError,
+    BuiltItem,
+    FollowOnItem,
+    ItemInput,
+    register,
+)
 from .deadline import deadline_handler
 from .dependents import Dependents, merge_dependents
+from .resource import check_slugs
+
+ENUM_FIELDS: dict[str, type[Contract.Kind] | type[Contract.Status]] = {"kind": Contract.Kind, "status": Contract.Status}
 
 
 def _deadlines_label(count: int) -> str:
@@ -48,6 +60,18 @@ class ContractChangeHandler(ArchivableChangeHandler):
         "project": "project",
         "description": "description",
         "totalEstimatedHours": "total_estimated_hours",
+        "actualHours": "actual_hours",
+        "slug": "slug",
+        "kind": "kind",
+        "status": "status",
+        "startDate": "start_date",
+        "endDate": "end_date",
+        "isCatchAll": "is_catch_all",
+        "scope": "scope",
+        "outOfScope": "out_of_scope",
+        "definitionOfDone": "definition_of_done",
+        "clientExpectations": "client_expectations",
+        "notes": "notes",
         "clientId": "client_id",
     }
     # The serializer checks these, and the batch sets the users on apply
@@ -63,25 +87,63 @@ class ContractChangeHandler(ArchivableChangeHandler):
             "project": str(instance.project_id),
             "description": instance.description,
             "totalEstimatedHours": instance.total_estimated_hours,
+            "actualHours": instance.actual_hours,
+            "slug": instance.slug,
+            "kind": Contract.Kind(instance.kind).name if instance.kind is not None else None,
+            "status": Contract.Status(instance.status).name if instance.status is not None else None,
+            "startDate": instance.start_date.isoformat() if instance.start_date is not None else None,
+            "endDate": instance.end_date.isoformat() if instance.end_date is not None else None,
+            "isCatchAll": instance.is_catch_all,
+            "scope": instance.scope,
+            "outOfScope": instance.out_of_scope,
+            "definitionOfDone": instance.definition_of_done,
+            "clientExpectations": instance.client_expectations,
+            "notes": instance.notes,
             "isArchived": instance.is_archived,
             "clientId": instance.client_id,
         }
 
     @typing.override
+    def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:
+        data = super().snapshot_to_input(values, keys)
+        for field, enum in ENUM_FIELDS.items():
+            if data.get(field) is not None:
+                data[field] = enum[data[field]].value
+        return data
+
+    @typing.override
+    def check_built(self, built: list[BuiltItem]) -> list[BatchError]:
+        """
+        No two contracts of a project have the same slug, and a contract moves only when none of its tasks has a
+        repository, which belongs to the old project
+        """
+        errors = check_slugs(built, "project", "project", "Another contract of the project has this slug.")
+        moves = self.moves(built)
+        with_repository = Task.objects.filter(contract__in=list(moves), repository__isnull=False)
+        message = "Tasks of the contract have a repository. Clear it on the contract's page in Django admin first."
+        errors.extend(
+            BatchError(moves[contract_id].input.index, "project", [message])
+            for contract_id in with_repository.values_list("contract_id", flat=True).distinct()
+        )
+        return errors
+
+    @typing.override
     def dependents(self, target_ids: list[int]) -> dict[int, list[Dependents]]:
         """
-        The referencing rows, and the time entries of the contract's tasks
+        The referencing rows, with the time entries of the contract's tasks among the time entries billed to it
         """
-        time_entry_counts = (
-            TimeEntry.objects.filter(task__contract__in=target_ids)
-            .order_by()
-            .values("task__contract")
-            .annotate(count=models.Count("pk"))
-            .values_list("task__contract", "count")
-        )
+        time_entry_counts: collections.Counter[int] = collections.Counter()
+        billed_elsewhere = TimeEntry.objects.exclude(task__contract=models.F("billed_contract"))
+        for field, queryset in (("task__contract", TimeEntry.objects), ("billed_contract", billed_elsewhere)):
+            rows = queryset.filter(**{f"{field}__in": target_ids}).order_by().values(field)
+            time_entry_counts.update(dict(rows.annotate(count=models.Count("pk")).values_list(field, "count")))
+        others = {
+            contract_id: [item for item in items if item.model is not TimeEntry]
+            for contract_id, items in super().dependents(target_ids).items()
+        }
         return merge_dependents(
-            super().dependents(target_ids),
-            {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts},
+            others,
+            {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts.items()},
         )
 
     @staticmethod

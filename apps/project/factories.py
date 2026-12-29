@@ -21,6 +21,7 @@ class ContractorFactory(DjangoModelFactory):
 
 class ProjectFactory(DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Project-{n}")
+    short_name = factory.Sequence(lambda n: f"P-{n}")
 
     class Meta:  # type: ignore[override]
         model = Project

@@ -29,10 +29,12 @@ class ArchivableChangeHandler(UserResourceChangeHandler):
     parent_field: typing.ClassVar[str]
     """Foreign key to the parent, e.g. `contract` for a task"""
     parent_label: typing.ClassVar[str]
+    related_fields: typing.ClassVar[tuple[str, ...]] = ()
+    """Foreign keys to load with the targets, besides the parent"""
 
     @typing.override
     def load(self, target_ids: list[int], lock: bool = False) -> dict[int, typing.Any]:
-        queryset = self.model.objects.select_related(self.parent_field)
+        queryset = self.model.objects.select_related(self.parent_field, *self.related_fields)
         if lock:
             # `lock_for_apply` locks the parents
             queryset = queryset.select_for_update(of=("self",))

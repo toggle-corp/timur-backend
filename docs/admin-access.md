@@ -8,10 +8,10 @@ Three groups give users the Django admin pages and API permissions they need wit
 
 | Area | Permissions |
 |---|---|
-| `project.client`, `contractor`, `deadline`, `project` | add, change, delete, view |
-| `track.contract`, `task`; `common.event` | add, change, delete, view |
+| `project.client`, `contractor`, `deadline`, `project`, `projectrepository` | add, change, delete, view |
+| `track.contract`, `contractchange` (hour changes), `task`; `common.event` | add, change, delete, view |
 | `track.timeentry` | add, change, view |
-| Change batches through the API | `track.manage_all_time_entries`, `track.manage_tasks`, `track.manage_contracts`, `project.manage_deadlines`, `common.manage_events`, `standup.manage_quotes` |
+| Change batches through the API | `track.manage_all_time_entries`, `track.manage_tasks`, `track.manage_contracts`, `project.manage_projects`, `project.manage_deadlines`, `common.manage_events`, `standup.manage_quotes` |
 | `track.changebatch`, `changebatchitem` | view |
 | `user.user` | view, change (limited fields, see below) |
 | `journal.journal`, `journalavailabilityhistory` | view |
@@ -55,6 +55,8 @@ A staff user with `user.change_user` who is not a superuser can change only:
 
 The other fields are read only for them, and the server ignores or rejects changes to them in a hand-built POST (`UserAdmin` in `apps/user/admin.py`). Superusers keep the stock Django user admin.
 
+The context fields and the birthday of a person show only to the person and to users with `user.view_user_context`. The admin search can't filter by them.
+
 ## Change batches in admin
 
 Track > Change batches is read only. Users with `track.view_changebatch` see the batches of the kinds they can manage (`managed_kinds`), and the items of those kinds inline. Superusers see every kind. The availability history of journals needs `journal.view_journalavailabilityhistory`.
@@ -73,10 +75,11 @@ A token scope only works when the token's user has the matching permission. Supe
 | `leave:read` | `userAvailabilities` | `track.view_all_time_entries` or `track.manage_all_time_entries` | HR, Project Manager |
 | `task:write` | `planTaskBatch`, apply and discard | `track.manage_tasks` | Project Manager |
 | `contract:write` | `planContractBatch`, apply and discard | `track.manage_contracts`, and `project.manage_deadlines` when deadlines move with the contract | Project Manager |
+| `project:write` | `planProjectBatch`, apply and discard | `project.manage_projects` | Project Manager |
 | `deadline:write` | `planDeadlineBatch`, apply and discard | `project.manage_deadlines` | Project Manager |
 | `event:write` | `planEventBatch`, apply and discard | `common.manage_events` | Project Manager |
 | `quote:write` | `planQuoteBatch`, apply and discard | `standup.manage_quotes` | Project Manager, Quote Manager |
-| `change_audit:read` | `changeBatches`, `changeBatchItems` | any of the six `manage_*` permissions. Returns every user's batches of the kinds the user manages | Project Manager (every kind), Quote Manager (quotes) |
+| `change_audit:read` | `changeBatches`, `changeBatchItems` | any of the seven `manage_*` permissions. Returns every user's batches of the kinds the user manages | Project Manager (every kind), Quote Manager (quotes) |
 
 The other scopes (`my_time_entry:*`, `journal:*`, `project:read`, `user:read`, `event:read`, `quote:read`) cover the user's own data and lookups and need no permission. Without the permission a request fails with "Only users who can manage … can access this", or "Only users who can view or manage all time entries can access this" on `timeEntryAggregates` and `userAvailabilities`.
 

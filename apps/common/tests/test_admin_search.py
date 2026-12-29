@@ -14,6 +14,7 @@ from apps.common.admin import AdminDjangoQLSchema
 from apps.standup.factories import QuoteFactory
 from apps.user.factories import UserFactory, group_member
 from apps.user.groups import PROJECT_MANAGER, QUOTE_MANAGER
+from apps.user.models import User
 from main.tests import TestCase
 
 DJANGOQL_ADMINS = [
@@ -45,7 +46,7 @@ def test_admin_search_schema_leaves_out_secrets(model_admin):
         assert "hash" not in schema.models["api_token.apitoken"]
     assert not reachable & HIDDEN_MODELS
     if "user.user" in schema.models:
-        assert "password" not in schema.models["user.user"]
+        assert not {"password", *User.PRIVATE_FIELDS} & schema.models["user.user"].keys()
 
 
 class TestAdminSearchOfApiTokens(TestCase):

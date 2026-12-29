@@ -1,6 +1,6 @@
 # Bulk changes
 
-Managers can change time entries, tasks, contracts, deadlines, events and quotes in bulk through the GraphQL API (`/graphql/`). Every change goes through a change batch: plan it, review the stored diff, then apply it. Every batch is kept as an audit record.
+Managers can change time entries, tasks, contracts, projects, deadlines, events and quotes in bulk through the GraphQL API (`/graphql/`). Every change goes through a change batch: plan it, review the stored diff, then apply it. Every batch is kept as an audit record.
 
 A batch holds one kind of record:
 
@@ -8,7 +8,8 @@ A batch holds one kind of record:
 |---|---|---|
 | `TIME_ENTRY` | `create`, `update`, `delete`, `restore` the time entries of any user | nothing |
 | `TASK` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | time entries |
-| `CONTRACT` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | tasks (archived ones included), deadlines, time entries |
+| `CONTRACT` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | tasks (archived ones included), deadlines, time entries, hour changes |
+| `PROJECT` | `update` | |
 | `DEADLINE` | `create`, `update`, `delete`, `restore`, `archive`, `unarchive` | nothing |
 | `EVENT` | `create`, `update`, `delete`, `restore` events and holidays | nothing |
 | `QUOTE` | `create`, `update`, `delete`, `restore` stand-up quotes | stand-ups that use the quote |
@@ -30,37 +31,26 @@ Each kind has its own permission and token scope:
 | `TIME_ENTRY` | `track.manage_all_time_entries` | `time_entry:write` | `planTimeEntryBatch` |
 | `TASK` | `track.manage_tasks` | `task:write` | `planTaskBatch` |
 | `CONTRACT` | `track.manage_contracts` | `contract:write` | `planContractBatch` |
+| `PROJECT` | `project.manage_projects` | `project:write` | `planProjectBatch` |
 | `DEADLINE` | `project.manage_deadlines` | `deadline:write` | `planDeadlineBatch` |
 | `EVENT` | `common.manage_events` | `event:write` | `planEventBatch` |
 | `QUOTE` | `standup.manage_quotes` | `quote:write` | `planQuoteBatch` |
 
-- The Project Manager group has all six permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
+- The Project Manager group has all of these permissions and the Quote Manager group has `standup.manage_quotes` (see [admin-access.md](admin-access.md)). Superusers have all of them.
 - The permissions cover every user and project. A time entry batch may include the manager's own entries.
 - `applyChangeBatch` and `discardChangeBatch` are shared by every kind. They check the permission of the batch's kind and, for tokens, its write scope. `applyChangeBatch` checks the same for the kind of each follow-on item: applying a contract batch that moves deadlines also needs `project.manage_deadlines` and `deadline:write`.
-- `changeBatches` and `changeBatchItems` need at least one of the six permissions and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
+- `changeBatches` and `changeBatchItems` need at least one of the permissions above and, for tokens, `change_audit:read`. `changeBatches` returns the batches of the kinds the user can manage. `changeBatchItems` returns the items of the kinds the user can manage, by the item's own kind, so a contract manager who can't manage deadlines doesn't see the deadline items of a contract batch. Superusers see every kind.
 - Session requests work for every operation below when the user has the permission.
-- Scopes:
-
-  | Scope | Grants |
-  |---|---|
-  | `time_entry:read` | `timeEntries`. Includes `my_time_entry:read` |
-  | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` and `my_time_entry:read` |
-  | `task:write` | `planTaskBatch`, and `applyChangeBatch` / `discardChangeBatch` for task batches. Includes `project:read` |
-  | `contract:write` | `planContractBatch`, and `applyChangeBatch` / `discardChangeBatch` for contract batches. Includes `project:read` |
-  | `deadline:write` | `planDeadlineBatch`, and `applyChangeBatch` / `discardChangeBatch` for deadline batches. Includes `project:read` |
-  | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
-  | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
-  | `change_audit:read` | `changeBatches`, `changeBatchItems` |
-
+- Scopes: see [api-tokens.md](api-tokens.md#scopes). Each kind has a write scope, and `change_audit:read` reads the record.
 - Nested fields need their own scopes, as everywhere else: `task { name }` needs `project:read`, `user { displayName }` and `actor { displayName }` need `user:read`.
 - A token for a script that reads and changes time entries: `time_entry:write`, plus `project:read` / `user:read` if it reads task or user names. For tasks: `task:write`, which also reads tasks, contracts and projects. Restoring needs the same scope as deleting, plus `change_audit:read` to list the delete items.
 
 Errors:
 
 - A plan mutation without the permission returns the GraphQL error "Only users who can manage all time entries can access this" (or "... manage tasks ...", "... manage contracts ...", "... manage deadlines ...", "... manage events ...", "... manage quotes ...").
-- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" for a user with none of the permissions. On the user's own batch, they return the kind's message when the user no longer has the permission of the batch's kind, and `missing scope: <scope>` when the token lacks its write scope. Another user's batch returns `Batch not found.` before any of these checks, so a time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
-- `changeBatches` and `changeBatchItems` return "Only users who can manage all time entries, tasks, contracts, deadlines, events or quotes can access this" for a user with none of the permissions.
-- A missing scope returns `missing scope: <scope>`. `applyChangeBatch` and `discardChangeBatch` with a token that has none of the write scopes return `missing scope: one of contract:write, deadline:write, event:write, quote:write, task:write, time_entry:write`.
+- `applyChangeBatch` and `discardChangeBatch` return "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" for a user with none of the permissions. On the user's own batch, they return the kind's message when the user no longer has the permission of the batch's kind, and `missing scope: <scope>` when the token lacks its write scope. Another user's batch returns `Batch not found.` before any of these checks, so a time entry manager can't apply a task batch, and a task manager can't apply a time entry batch.
+- `changeBatches` and `changeBatchItems` return "Only users who can manage all time entries, tasks, contracts, projects, deadlines, events or quotes can access this" for a user with none of the permissions.
+- A missing scope returns `missing scope: <scope>`. `applyChangeBatch` and `discardChangeBatch` with a token that has none of the write scopes return `missing scope: one of contract:write, deadline:write, event:write, project:write, quote:write, task:write, time_entry:write`.
 
 ## Workflow
 
@@ -137,7 +127,7 @@ query Tasks($pagination: OffsetPaginationInput) {
   private {
     tasks(filters: {contractId: {exact: "7"}}, order: {id: ASC}, pagination: $pagination) {
       count
-      items { id clientId name contractId estimatedHours isArchived }
+      items { id clientId name contractId estimatedHours epicCode isArchived }
     }
     contracts(filters: {projectId: {exact: "3"}}, order: {id: ASC}) {
       count
@@ -225,10 +215,12 @@ mutation PlanTimeEntryBatch($data: TimeEntryBatchPlanInput!) {
 }
 ```
 
-- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes) and `startTime` are optional. `startTime` is stored without a time zone: an offset (`10:00:00+05:45`) is dropped, and the item's `after` holds `10:00:00`.
-- `update`: the entry `id` plus the fields to change. Fields left out keep their value. `null` clears `type`, `duration` or `startTime`, and sets `description` to an empty string. The owner (`user`) and `clientId` can't change. To move an entry to another user, delete it and create a new one.
+- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes), `startTime`, `isBillable`, `durationAdjustment` and `billedContract` are optional. `startTime` is stored without a time zone: an offset (`10:00:00+05:45`) is dropped, and the item's `after` holds `10:00:00`.
+- `update`: the entry `id` plus the fields to change. Fields left out keep their value. `null` clears `type`, `duration`, `startTime`, `durationAdjustment` or `billedContract`, and sets `description` to an empty string. The owner (`user`) and `clientId` can't change. To move an entry to another user, delete it and create a new one.
 - `delete`: the entry `id`.
 - `restore`: the `itemId` of a delete item (see [Restore](#restore)).
+- `isBillable` is `true` unless the entry isn't billed. `durationAdjustment` is the number of minutes to add to the duration, or to remove when negative, in reports and bills.
+- `billedContract` is the contract the client is billed for. Leave it out when that is the contract of the task. Read it with `billing { isBillable durationAdjustment billedContractId }` on a time entry: `billing` is `null` for users who can't manage all time entries.
 
 Items are validated with the same rules as the owner's own edits: the task and user must exist, `status` is required on create, `duration` is between 0 and 32767 minutes, and `duration` can't be cleared while the entry has a duration adjustment.
 
@@ -250,7 +242,7 @@ mutation PlanTaskBatch($data: TaskBatchPlanInput!) {
     "reason": "Split the 2027 support work into tasks",
     "clientLabel": "claude script: support-2027",
     "items": [
-      {"create": {"name": "Bug triage", "contract": "7", "estimatedHours": 40, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}},
+      {"create": {"name": "Bug triage", "contract": "7", "estimatedHours": 40, "epicCode": "E05", "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}},
       {"update": {"id": "310", "name": "Release support", "contract": "8"}},
       {"update": {"id": "311", "estimatedHours": null}},
       {"archive": {"id": "290"}},
@@ -260,11 +252,12 @@ mutation PlanTaskBatch($data: TaskBatchPlanInput!) {
 }
 ```
 
-- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional, between 0 and 1000000.
-- `update`: the task `id` plus the fields to change: `name`, `contract` (moves the task to another contract) and `estimatedHours` (`null` clears it). `clientId` can't change.
+- `create`: `name`, `contract` and `clientId` are required. `estimatedHours` is optional, between 0 and 1000000. `epicCode` is optional: the epic of the contract's scoping, such as `E05`.
+- `update`: the task `id` plus the fields to change: `name`, `contract` (moves the task to another contract), `estimatedHours` and `epicCode` (`null` clears them). `clientId` can't change.
 - `delete`, `archive` and `unarchive`: the task `id`.
 - `restore`: the `itemId` of a delete item.
 - Task names don't have to be unique.
+- Several tasks can have the same `epicCode`. Epic codes belong to a contract, and a move keeps the task's code: set or clear it in the same item.
 
 #### Contracts
 
@@ -282,15 +275,19 @@ mutation PlanContractBatch($data: ContractBatchPlanInput!) {
     "reason": "Open the 2027 support contract and close the 2026 one",
     "items": [
       {"create": {"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}},
-      {"update": {"id": "7", "project": "4", "totalEstimatedHours": 120}},
+      {"update": {"id": "7", "project": "4", "kind": "FIXED_PRICE", "status": "ACTIVE", "startDate": "2026-07-01", "endDate": "2026-12-31", "actualHours": 120}},
       {"archive": {"id": "5"}}
     ]
   }
 }
 ```
 
-- `create`: `name`, `project` and `clientId` are required. `description` and `totalEstimatedHours` are optional. `totalEstimatedHours` is between 0 and 1000000.
-- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines), `description` and `totalEstimatedHours` (`null` clears it). `clientId` can't change.
+- `create`: `name`, `project` and `clientId` are required. The other fields are optional.
+- `update`: the contract `id` plus the fields to change: `name`, `project` (moves the contract to another project, with its deadlines) and the other fields. `clientId` can't change.
+- Other fields: `description`, `totalEstimatedHours`, `actualHours`, `slug`, `kind`, `status`, `startDate`, `endDate`, `isCatchAll`, `scope`, `outOfScope`, `definitionOfDone`, `clientExpectations` and `notes`. `null` clears the hours, `slug`, `kind`, `status` and the dates. An empty string clears the texts.
+- `actualHours` are the hours of the signed contract. Hours that move between contracts are hour changes, which are added in Django admin: `adjustedHours` is calculated from both and can't be set. Hours are between 0 and 1000000.
+- `endDate` can't be before `startDate`. Two contracts of a project can't have the same `slug`, and changing it means renaming the scoping folder and the GitHub label. A slug that a batch frees can be used again in the next batch, not in the same one.
+- A contract can't move to another project while its tasks have repositories, which belong to the old one. Clear them on the contract's page in Django admin first.
 - `delete`, `archive` and `unarchive`: the contract `id`.
 - `restore`: the `itemId` of a delete item.
 
@@ -305,6 +302,33 @@ An `update` that changes a contract's `project` also sets the new project on eve
 - Moved deadlines get `modifiedBy` set to the user who applies the batch and are synced with Google Calendar after the commit (see [Google Calendar](#google-calendar)).
 - To keep a deadline in the old project, detach it from the contract first (`contract: null`) with a deadline batch.
 - Restore isn't affected: a contract with deadlines can't be deleted, and a follow-on item is never a delete item.
+
+#### Projects
+
+```graphql
+mutation PlanProjectBatch($data: ProjectBatchPlanInput!) {
+  private {
+    planProjectBatch(data: $data) { ...BatchResult }
+  }
+}
+```
+
+```json
+{
+  "data": {
+    "reason": "Fill in who leads the projects",
+    "items": [
+      {"update": {"id": "3", "techLead": "12", "projectManager": "4", "slug": "booking"}}
+    ]
+  }
+}
+```
+
+- `update` is the only action: the project `id` plus the fields to change. Projects are created, archived and deleted in Django admin, and so are their repositories.
+- Fields: `name`, `shortName`, `slug`, `description`, `projectClient`, `techLead`, `projectManager`, `slackDiscussionChannel`, `slackDeploymentChannel`, `stack`, `docsUrl`, `conventions`, `clientRoles`, `risks` and `notes`.
+- `null` clears `slug`, `techLead`, `projectManager` and the Slack channels. An empty string clears the texts and `docsUrl`.
+- Two projects of a client can't have the same `slug`. The scoping folder and the GitHub label of a project's contracts use the slugs of the project and its client: changing a `slug` or the `projectClient` means renaming both. A slug that a batch frees can be used again in the next batch, not in the same one.
+- `slackDiscussionChannel` and `slackDeploymentChannel` take the ID of a channel, such as `C0123456789`, not its name.
 
 #### Deadlines
 
@@ -426,6 +450,7 @@ A `restore` item re-creates a record that a delete item of an applied batch remo
 - The restore item has `targetId` set to the restored id, `restoresItemId` set to the delete item, and `after` set to the restored values. The delete item then shows the restore item as `restoredByItemId`.
 - A creator who no longer exists is replaced by the user who applies the batch.
 - Deletes applied before restores existed stored fewer values. Restoring one of them sets `createdBy` to the user who plans the restore, `createdAt` to the planning time, and a new `clientId` when the delete item has none. The restore item's `after` shows these values, and apply uses them.
+- A contract isn't restored while another contract of its project has the slug (error on `slug`). A task comes back without its repository when that was deleted, or is not of the contract's project.
 - Events and deadlines come back without their Google Calendar event id: the sync inserts their event again, and gets the deleted event back when it had the row's own event id (see [Google Calendar](#google-calendar)).
 
 To list the deletes that can still be restored:
@@ -470,22 +495,23 @@ Time entry:
   "startTime": null,
   "clientId": "01JDZ3NDEKTSV4RRFFQ69G5FAV",
   "durationAdjustment": null,
-  "isBillable": true
+  "isBillable": true,
+  "billedContract": null
 }
 ```
 
-`type` and `status` are enum names, `date` is `YYYY-MM-DD`, `startTime` is `HH:MM:SS` and `duration` is in minutes. `durationAdjustment` and `isBillable` are set in Django admin and can't be changed by a batch.
+`type` and `status` are enum names, `date` is `YYYY-MM-DD`, `startTime` is `HH:MM:SS` and `duration` is in minutes.
 
 Task:
 
 ```json
-{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
+{"name": "Bug triage", "contract": "7", "estimatedHours": 40.0, "epicCode": "E05", "repository": "9", "isArchived": false, "clientId": "01JF2B8M5C7W3Q9K4T6V8X0Y1Z"}
 ```
 
 Contract:
 
 ```json
-{"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400.0, "isArchived": false, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}
+{"name": "Support 2027", "project": "3", "description": "Yearly support", "totalEstimatedHours": 400.0, "actualHours": 420.0, "slug": "support2027", "kind": "RETAINER", "status": "ACTIVE", "startDate": "2027-01-01", "endDate": "2027-12-31", "isCatchAll": false, "scope": "", "outOfScope": "", "definitionOfDone": "", "clientExpectations": "", "notes": "", "isArchived": false, "clientId": "01JF2BA0QK8D5N3R7S2T4V6W8X"}
 ```
 
 Deadline:
@@ -506,9 +532,11 @@ Quote:
 {"text": "Make it work, make it right, make it fast.", "author": "Kent Beck", "autoSelect": true, "clientId": "01JFX2V4N6Q8S0U2W4Y6A8C0E2"}
 ```
 
+Items can't set the `repository` of a task, but moving the task to a contract of another project clears it.
+
 `archive` and `unarchive` items change only `isArchived`. `userId` is the owner of the time entry, and `null` for other kinds.
 
-The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, and `lastViewed` for quotes. Apply stores them as they are at apply time. The check for changes since planning ignores them, so a Google Calendar sync between plan and apply doesn't fail the batch.
+The `before` of a delete item, and the `after` of a restore item, also hold the values a restore needs: `createdAt` for every kind, `createdBy` for every kind but time entries, `googleCalendarEventId` for deadlines and events, `lastViewed` for quotes. Apply stores them as they are at apply time. The check for changes since planning ignores them all, so a Google Calendar sync between plan and apply doesn't fail the batch.
 
 Check the diff before applying. Discard the batch if it is wrong and plan a new one.
 
@@ -638,6 +666,10 @@ Permission and scope errors are GraphQL errors in the top-level `errors` list (s
 | `Time entry not found.` (or `Task`, `Contract`) | Unknown id, or an id that isn't ASCII digits |
 | `Null characters are not allowed.` / `Surrogate characters are not allowed: U+D83D.` | Text with a NUL character or an unpaired surrogate (field `reason`, `clientLabel` or the item's field) |
 | `Ensure this value is less than or equal to 1000000.` / `... greater than or equal to 0.` | `estimatedHours` or `totalEstimatedHours` out of range. A restore keeps the deleted record's value |
+| `Another project of the client has this slug.` / `Another contract of the project has this slug.` | The `slug` is in use, also after a change of the client or project, or a restore, or twice in the batch |
+| `Tasks of the contract have a repository. Clear it on the contract's page in Django admin first.` (field `project`) | A contract move with tasks that have a repository |
+| `The end date can't be before the start date.` | Contract dates |
+| `Use the code of the scoping epic, such as E05.` | `epicCode` isn't `E` and two or three digits |
 | `The time entry is already changed by another item of this batch.` (or `task`, `contract`) | The same record in two items |
 | `The task is already archived.` (or `contract`) | `archive` on an archived record |
 | `The task is not archived.` (or `contract`) | `unarchive` on an active record |
@@ -746,7 +778,7 @@ The web app saves an owner's entries with `cudTimeEntry`, keyed by `clientId`. I
 ## Not supported
 
 - Reverting a batch. Plan a new batch that sets the `before` values again, or restores its deletes.
-- Bulk changes to projects.
+- Creating, archiving or deleting projects.
 - Restoring records deleted in Django admin through a batch.
 - Archiving events.
 - Limiting a manager to some projects.

@@ -31,14 +31,19 @@ ALL_ACTIONS = ("add", "change", "delete", "view")
 # Group name -> `app_label.codename` of every permission of the group
 GROUPS: dict[str, list[str]] = {
     PROJECT_MANAGER: [
-        *_model_perms("project", ("client", "contractor", "deadline", "project"), ALL_ACTIONS),
-        *_model_perms("track", ("contract", "task"), ALL_ACTIONS),
+        *_model_perms(
+            "project",
+            ("client", "contractor", "deadline", "project", "projectrepository"),
+            ALL_ACTIONS,
+        ),
+        *_model_perms("track", ("contract", "contractchange", "task"), ALL_ACTIONS),
         *_model_perms("common", ("event",), ALL_ACTIONS),
         *_model_perms("track", ("timeentry",), ("add", "change", "view")),
         # Change batches through the API, one permission per kind
         "track.manage_all_time_entries",
         "track.manage_tasks",
         "track.manage_contracts",
+        "project.manage_projects",
         "project.manage_deadlines",
         "common.manage_events",
         "standup.manage_quotes",

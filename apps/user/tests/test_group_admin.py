@@ -18,7 +18,7 @@ from apps.common.factories import EventFactory
 from apps.journal.factories import JournalFactory
 from apps.journal.models import Journal, JournalAvailabilityHistory
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
-from apps.project.models import Deadline
+from apps.project.models import Deadline, Project, ProjectRepository
 from apps.slack_availability.factories import SlackAvailabilityRunFactory, SlackAvailabilityThreadFactory
 from apps.standup.factories import DailyUserStandupFactory, QuoteFactory, StandupGatherAroundMediaFactory
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
@@ -36,6 +36,7 @@ PROJECT_MANAGER_PAGES = [
             "project_contractor",
             "project_deadline",
             "project_project",
+            "project_projectrepository",
             "track_contract",
             "track_task",
             "common_event",
@@ -154,6 +155,7 @@ PROJECT_MANAGER_EDITABLE = [
     "project.contractor",
     "project.deadline",
     "project.project",
+    "project.projectrepository",
     "track.contract",
     "track.task",
     "track.timeentry",
@@ -274,6 +276,7 @@ class TestEveryAdminPageForGroupMembers(TestCase):
                     **resource,
                 ),
                 EventFactory.create(start_date=datetime.date(2024, 1, 1), end_date=datetime.date(2024, 1, 2), **resource),
+                ProjectRepository.objects.create(project=project, url="https://github.com/org/api", **resource),
                 quote,
                 media,
                 DailyUserStandupFactory.create(
@@ -374,11 +377,22 @@ class TestEveryAdminPageForGroupMembers(TestCase):
         saved = self.saved_change_forms((PROJECT_MANAGER, QUOTE_MANAGER))
         assert saved == dict.fromkeys([*PROJECT_MANAGER_EDITABLE, *QUOTE_MANAGER_EDITABLE], 302)
 
+    def test_project_manager_edits_the_inlines_of_projects_and_contracts(self):
+        self.client.force_login(group_member(PROJECT_MANAGER))
+        for model, prefixes in (
+            (Project, {"repositories"}),
+            (Contract, {"hours_moved_in", "hours_moved_out", "tasks"}),
+        ):
+            response = self.client.get(reverse(url_name(model, "change"), args=[self.objects[model].pk]))
+            formsets = [inline.formset for inline in response.context["inline_admin_formsets"]]
+            assert {formset.prefix for formset in formsets} == prefixes
+            assert all(inline.has_change_permission for inline in response.context["inline_admin_formsets"])
+
     def test_contract_form_saves_its_tasks(self):
         self.client.force_login(group_member(PROJECT_MANAGER))
         url = reverse(url_name(Contract, "change"), args=[self.objects[Contract].pk])
         data = change_form_data(self.client.get(url))
-        assert [data[key] for key in data if key.endswith("-INITIAL_FORMS")] == [2]
+        assert data["tasks-INITIAL_FORMS"] == 2
 
         response = self.client.post(url, data)
 

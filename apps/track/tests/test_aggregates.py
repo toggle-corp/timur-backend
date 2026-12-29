@@ -317,6 +317,25 @@ class TestTimeEntryAggregatesQuery(TestCase):
         for group_by, totals in expected.items():
             assert self._totals_by_key(group_by) == totals, group_by
 
+    def test_group_by_billed_contract(self):
+        """
+        An entry counts for the contract it is billed to, else for the contract of its task
+        """
+        query = """
+            query {
+              private {
+                timeEntryAggregates(dateGte: "2024-01-01", dateLte: "2024-02-29", groupBy: [BILLED_CONTRACT]) {
+                  rows { billedContractId totalMinutes }
+                }
+              }
+            }
+        """
+        first, second = (self.gID(contract.pk) for contract in self.contracts)
+        for billed_contract, expected in ((None, {first: 270, second: 30}), (self.contracts[0], {first: 300, second: 0})):
+            TimeEntry.objects.filter(pk=self.entries[1].pk).update(billed_contract=billed_contract)
+            rows = self.query_check(query)["data"]["private"]["timeEntryAggregates"]["rows"]
+            assert {row["billedContractId"]: row["totalMinutes"] for row in rows} == expected
+
     def test_group_by_nothing(self):
         result = self._aggregates([])
         assert result["totalRows"] == 1

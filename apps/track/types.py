@@ -18,7 +18,7 @@ from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import GenericScalar, TimeDuration, string_field
 
 from .enums import ChangeBatchStateEnum, TimeEntryStatusEnum, TimeEntryTypeEnum
-from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 
 
 @type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
@@ -37,6 +37,22 @@ class DailySummaryType:
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
+@strawberry_django.type(ContractChange)
+class ContractChangeType(UserResourceTypeMixin):
+    id: strawberry.ID
+    from_contract_id: strawberry.ID | None
+    to_contract_id: strawberry.ID | None
+    date: strawberry.auto
+    hours: strawberry.auto
+
+    description = string_field(ContractChange.description)
+
+    @staticmethod
+    def get_queryset(_, queryset: models.QuerySet | None, info: Info):
+        return get_queryset_for_model(ContractChange, queryset)
+
+
+@type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Contract)
 class ContractType(UserResourceTypeMixin):
     id: strawberry.ID
@@ -44,9 +60,26 @@ class ContractType(UserResourceTypeMixin):
     total_estimated_hours: strawberry.auto
     is_archived: strawberry.auto
     client_id: strawberry.ID
+    start_date: strawberry.auto
+    end_date: strawberry.auto
+    actual_hours: float | None = strawberry_django.field(
+        description="Hours in the signed contract, not the hours worked",
+    )
+    is_catch_all: strawberry.auto
 
     name = string_field(Contract.name)
     description = string_field(Contract.description)
+    slug = string_field(Contract.slug)
+    kind = enum_field(Contract.kind)
+    kind_display = enum_display_field(Contract.kind)
+    status = enum_field(Contract.status)
+    status_display = enum_display_field(Contract.status)
+
+    scope = string_field(Contract.scope)
+    out_of_scope = string_field(Contract.out_of_scope)
+    definition_of_done = string_field(Contract.definition_of_done)
+    client_expectations = string_field(Contract.client_expectations)
+    notes = string_field(Contract.notes)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -60,6 +93,22 @@ class ContractType(UserResourceTypeMixin):
     async def total_tasks_estimated_hours(self, root: Contract, info: Info) -> float:
         return await info.context.dl.track.load_total_tasks_estimated_hours_by_contract.load(root.pk)
 
+    @strawberry_django.field(
+        description="<client>/<project>/<contract> in the scoping repository; null until all three have a slug",
+    )
+    async def scoping_folder(self, root: Contract, info: Info) -> str | None:
+        return await info.context.dl.track.load_scoping_folder.load(root.pk)
+
+    @strawberry_django.field(
+        description="Actual hours, plus the hours moved in, minus the hours moved out; null without actual hours",
+    )
+    async def adjusted_hours(self, root: Contract, info: Info) -> float | None:
+        return await info.context.dl.track.load_adjusted_hours.load(root.pk)
+
+    @strawberry_django.field(description="Hours moved in or out of the contract, oldest first")
+    async def changes(self, root: Contract, info: Info) -> list[ContractChangeType]:
+        return await info.context.dl.track.load_contract_changes.load(root.pk)
+
 
 @type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Task)
@@ -69,8 +118,10 @@ class TaskType(UserResourceTypeMixin):
     is_archived: strawberry.auto
     contract_id: strawberry.ID
     client_id: strawberry.ID
+    repository_id: strawberry.ID | None
 
     name = string_field(Task.name)
+    epic_code = string_field(Task.epic_code)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -79,6 +130,18 @@ class TaskType(UserResourceTypeMixin):
     @strawberry_django.field
     async def contract(self, root: Task, info: Info) -> ContractType:
         return await info.context.dl.track.load_contract.load(root.contract_id)
+
+
+@type_scope(ApiTokenScope.TIME_ENTRY_READ)
+@strawberry_django.type(TimeEntry)
+class TimeEntryBillingType:
+    is_billable: strawberry.auto
+    duration_adjustment: TimeDuration | None = strawberry_django.field(
+        description="Minutes added to or removed from the duration when reporting",
+    )
+    billed_contract_id: strawberry.ID | None = strawberry_django.field(
+        description="The contract the client is billed for; null when it is the contract of the task",
+    )
 
 
 # FIXME: Do not extend ClientIdMixin later and define client_id as strawberry.auto
@@ -111,6 +174,12 @@ class TimeEntryType(ClientIdMixin):
     @strawberry_django.field
     async def task(self, root: TimeEntry, info: Info) -> TaskType:
         return await info.context.dl.track.load_task.load(root.task_id)
+
+    @strawberry_django.field(description="Null for users who can't manage all time entries, also on their own entries")
+    async def billing(self, root: TimeEntry, info: Info) -> TimeEntryBillingType | None:
+        viewer = typing.cast("User", info.context.request.user)
+        allowed = await info.context.dl.track.load_manages_time_entries.load(viewer)
+        return typing.cast("TimeEntryBillingType", root) if allowed else None
 
 
 # Change batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (the write scope of
@@ -278,6 +347,10 @@ class TimeEntryAggregateRowType:
     )
     project_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
     contract_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
+    billed_contract_id: strawberry.ID | None = strawberry.field(
+        default=None,
+        metadata=field_scope(ApiTokenScope.PROJECT_READ),
+    )
     task_id: strawberry.ID | None = None
     client_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
     date: datetime.date | None = None
@@ -314,6 +387,7 @@ class TimeEntryAggregateRowType:
             department=None if department is None else User.Department(department),
             project_id=_id(row.get("key_project")),
             contract_id=_id(row.get("key_contract")),
+            billed_contract_id=_id(row.get("key_billed_contract")),
             task_id=_id(row.get("key_task")),
             client_id=_id(row.get("key_client")),
             date=row.get("key_date"),

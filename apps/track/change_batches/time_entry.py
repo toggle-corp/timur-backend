@@ -17,7 +17,7 @@ from apps.track.serializers import (
 )
 from apps.user.models import User
 
-from .base import Action, BatchError, ChangeHandler, ItemInput, RestoreSources, register
+from .base import Action, BatchError, ChangeHandler, ItemInput, register
 
 
 class TimeEntryChangeHandler(ChangeHandler):
@@ -40,10 +40,13 @@ class TimeEntryChangeHandler(ChangeHandler):
         "status": "status",
         "duration": "duration",
         "startTime": "start_time",
+        "durationAdjustment": "duration_adjustment",
+        "isBillable": "is_billable",
+        "billedContract": "billed_contract",
         "clientId": "client_id",
     }
     # The serializer checks these, and existing entries may hold client ids that aren't ULIDs
-    clean_exclude = ("user", "task", "client_id")
+    clean_exclude = ("user", "task", "billed_contract", "client_id")
     client_id_used_message = "The user already has a time entry with this client id."
 
     @typing.override
@@ -60,6 +63,7 @@ class TimeEntryChangeHandler(ChangeHandler):
             "clientId": instance.client_id,
             "durationAdjustment": instance.duration_adjustment,
             "isBillable": instance.is_billable,
+            "billedContract": str(instance.billed_contract_id) if instance.billed_contract_id is not None else None,
         }
 
     @typing.override
@@ -75,12 +79,6 @@ class TimeEntryChangeHandler(ChangeHandler):
         if instance.task.is_archived:
             return [BatchError(item.index, "task", ["The task is archived."])]
         return []
-
-    @typing.override
-    def prepare_restore(self, item: ItemInput, instance: TimeEntry, values: dict, sources: RestoreSources, actor: User):
-        super().prepare_restore(item, instance, values, sources, actor)
-        instance.duration_adjustment = values.get("durationAdjustment")
-        instance.is_billable = values.get("isBillable", True)
 
     @typing.override
     def snapshot_to_input(self, values: dict, keys: typing.Iterable[str]) -> dict:

@@ -8,17 +8,20 @@ from apps.common.models import Event
 from apps.common.types import UserResourceTypeMixin
 from main.graphql.context import Info
 from utils.common import get_queryset_for_model
+from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import string_field
 
-from .models import Client, Contractor, Deadline, Project
+from .models import Client, Contractor, Deadline, Project, ProjectRepository
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Client)
 class ClientType(UserResourceTypeMixin):
     id: strawberry.ID
+    is_internal: strawberry.auto
 
     name = string_field(Client.name)
+    slug = string_field(Client.slug)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -76,6 +79,22 @@ class DeadlineType(UserResourceTypeMixin):
 
 
 @type_scope(ApiTokenScope.PROJECT_READ)
+@strawberry_django.type(ProjectRepository)
+class ProjectRepositoryType(UserResourceTypeMixin):
+    id: strawberry.ID
+    project_id: strawberry.ID
+    is_active: strawberry.auto
+
+    url = string_field(ProjectRepository.url)
+    purpose = enum_field(ProjectRepository.purpose)
+    purpose_display = enum_display_field(ProjectRepository.purpose)
+
+    @staticmethod
+    def get_queryset(_, queryset: models.QuerySet | None, info: Info):
+        return get_queryset_for_model(ProjectRepository, queryset)
+
+
+@type_scope(ApiTokenScope.PROJECT_READ)
 @strawberry_django.type(Project)
 class ProjectType(UserResourceTypeMixin):
     id: strawberry.ID
@@ -84,10 +103,22 @@ class ProjectType(UserResourceTypeMixin):
     slide_order: strawberry.auto
     project_client_id: strawberry.ID
     contractor_id: strawberry.ID
+    tech_lead_id: strawberry.ID | None
+    project_manager_id: strawberry.ID | None
 
     name = string_field(Project.name)
     short_name = string_field(Project.short_name)
+    slug = string_field(Project.slug)
     description = string_field(Project.description)
+    slack_discussion_channel = string_field(Project.slack_discussion_channel)
+    slack_deployment_channel = string_field(Project.slack_deployment_channel)
+
+    stack = string_field(Project.stack)
+    docs_url = string_field(Project.docs_url)
+    conventions = string_field(Project.conventions)
+    client_roles = string_field(Project.client_roles)
+    risks = string_field(Project.risks)
+    notes = string_field(Project.notes)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -104,3 +135,26 @@ class ProjectType(UserResourceTypeMixin):
     @strawberry_django.field
     async def deadlines(self, root: strawberry.Parent[Project], info: Info) -> list[DeadlineType]:
         return await info.context.dl.project.load_deadlines.load(root.id)
+
+    @strawberry_django.field(
+        description=(
+            "Actual hours of the project's contracts. Leaves out archived, proposed, lost and catch-all contracts; "
+            "null when none of the others has actual hours"
+        ),
+    )
+    async def total_actual_hours(self, root: strawberry.Parent[Project], info: Info) -> float | None:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).actual
+
+    @strawberry_django.field(description="Adjusted hours of the contracts that `totalActualHours` counts")
+    async def total_adjusted_hours(self, root: strawberry.Parent[Project], info: Info) -> float | None:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).adjusted
+
+    @strawberry_django.field(
+        description="Number of contracts that `totalActualHours` would count, but that have no actual hours yet",
+    )
+    async def contracts_without_hours(self, root: strawberry.Parent[Project], info: Info) -> int:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).contracts_without_hours
+
+    @strawberry_django.field(description="Repositories of the project, active ones first")
+    async def repositories(self, root: strawberry.Parent[Project], info: Info) -> list[ProjectRepositoryType]:
+        return await info.context.dl.project.load_repositories.load(root.id)

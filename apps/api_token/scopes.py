@@ -54,6 +54,7 @@ class ApiTokenScope(models.TextChoices):
     JOURNAL_READ = "journal:read", _("Journal: read")
     JOURNAL_WRITE = "journal:write", _("Journal: write")
     PROJECT_READ = "project:read", _("Projects: read")
+    PROJECT_WRITE = "project:write", _("Projects: write")
     TASK_WRITE = "task:write", _("Tasks: write")
     CONTRACT_WRITE = "contract:write", _("Contracts: write")
     DEADLINE_WRITE = "deadline:write", _("Deadlines: write")
@@ -66,6 +67,7 @@ class ApiTokenScope(models.TextChoices):
     TIME_ENTRY_WRITE = "time_entry:write", _("All users' time entries: write")
     CHANGE_AUDIT_READ = "change_audit:read", _("Change audit: read")
     LEAVE_READ = "leave:read", _("All users' leave and work from home: read")
+    USER_CONTEXT_READ = "user_context:read", _("User context: read")
 
     # Extra fields of `enums { ApiTokenScopes }` items (main/graphql/enums.py)
     __enum_collection_fields__ = ("description", "resource", "action", "resource_label", "resource_description")
@@ -111,6 +113,10 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.JOURNAL_WRITE: _("Update your journal text, leave and work-from-home entries."),
     ApiTokenScope.PROJECT_READ: _("Read all clients, contractors, projects, contracts, tasks and deadlines."),
+    ApiTokenScope.PROJECT_WRITE: _(
+        "Plan, apply and discard bulk changes to projects. Includes Projects: read. Only works for users with the"
+        " permission to manage projects.",
+    ),
     ApiTokenScope.TASK_WRITE: _(
         "Plan, apply and discard bulk changes to tasks. Includes Projects: read. Only works for users with the"
         " permission to manage tasks.",
@@ -123,7 +129,10 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
         "Plan, apply and discard bulk changes to deadlines. Includes Projects: read. Only works for users with the"
         " permission to manage deadlines.",
     ),
-    ApiTokenScope.USER_READ: _("Read the profiles of all users."),
+    ApiTokenScope.USER_READ: _(
+        "Read the profiles of all users, with their joining and leaving dates, the day and month of their birthday,"
+        " Slack id and GitHub username.",
+    ),
     ApiTokenScope.EVENT_READ: _("Read events and holidays."),
     ApiTokenScope.EVENT_WRITE: _(
         "Plan, apply and discard bulk changes to events and holidays. Includes Events: read. Only works for users"
@@ -145,11 +154,15 @@ API_TOKEN_SCOPE_DESCRIPTIONS = {
     ),
     ApiTokenScope.CHANGE_AUDIT_READ: _(
         "Read the record of bulk changes made by every user, for the kinds of records the token's user can manage"
-        " (time entries, tasks, contracts, deadlines, events, quotes).",
+        " (time entries, tasks, contracts, projects, deadlines, events, quotes).",
     ),
     ApiTokenScope.LEAVE_READ: _(
         "Read the leave and work-from-home days of every user, without journal text. Only works for users with the"
         " permission to view or to manage all time entries.",
+    ),
+    ApiTokenScope.USER_CONTEXT_READ: _(
+        "Read the context of people: focus areas, skills, growth and responsibilities. Your own always; other"
+        " people's only with the permission to view them.",
     ),
 }
 
@@ -199,6 +212,7 @@ API_TOKEN_RESOURCES = {
             " time entries.",
         ),
     ),
+    "user_context": (_("User context"), _("Context of people for managers and agents.")),
 }
 
 
@@ -214,6 +228,7 @@ _VIEW_ALL_TIME_ENTRIES = (
 API_TOKEN_SCOPE_PERMISSIONS = {
     ApiTokenScope.TASK_WRITE: (("track.manage_tasks",), _("Manage tasks")),
     ApiTokenScope.CONTRACT_WRITE: (("track.manage_contracts",), _("Manage contracts")),
+    ApiTokenScope.PROJECT_WRITE: (("project.manage_projects",), _("Manage projects")),
     ApiTokenScope.DEADLINE_WRITE: (("project.manage_deadlines",), _("Manage deadlines")),
     ApiTokenScope.EVENT_WRITE: (("common.manage_events",), _("Manage events")),
     ApiTokenScope.QUOTE_WRITE: (("standup.manage_quotes",), _("Manage quotes")),
@@ -226,11 +241,12 @@ API_TOKEN_SCOPE_PERMISSIONS = {
             "track.manage_all_time_entries",
             "track.manage_tasks",
             "track.manage_contracts",
+            "project.manage_projects",
             "project.manage_deadlines",
             "common.manage_events",
             "standup.manage_quotes",
         ),
-        _("Manage time entries, tasks, contracts, deadlines, events or quotes"),
+        _("Manage time entries, tasks, contracts, projects, deadlines, events or quotes"),
     ),
 }
 

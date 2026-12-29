@@ -38,6 +38,7 @@ GROUP_BY_EXPRESSIONS: dict[GroupBy, typing.Callable[[], models.Expression | mode
     GroupBy.DEPARTMENT: lambda: models.F("user__department"),
     GroupBy.PROJECT: lambda: models.F("task__contract__project_id"),
     GroupBy.CONTRACT: lambda: models.F("task__contract_id"),
+    GroupBy.BILLED_CONTRACT: lambda: Coalesce("billed_contract_id", "task__contract_id"),
     GroupBy.TASK: lambda: models.F("task_id"),
     GroupBy.CLIENT: lambda: models.F("task__contract__project__project_client_id"),
     GroupBy.DATE: lambda: models.F("date"),
@@ -55,6 +56,7 @@ GROUP_BY_SCOPES: dict[GroupBy, ApiTokenScope] = {
     GroupBy.DEPARTMENT: ApiTokenScope.USER_READ,
     GroupBy.PROJECT: ApiTokenScope.PROJECT_READ,
     GroupBy.CONTRACT: ApiTokenScope.PROJECT_READ,
+    GroupBy.BILLED_CONTRACT: ApiTokenScope.PROJECT_READ,
     GroupBy.CLIENT: ApiTokenScope.PROJECT_READ,
 }
 

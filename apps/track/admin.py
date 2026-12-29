@@ -6,6 +6,7 @@ from django import forms
 from django.contrib import admin, messages
 from django.db import models, transaction
 from django.http import HttpRequest
+from django.utils.translation import gettext_lazy as _
 from django.utils.translation import ngettext
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
@@ -20,7 +21,8 @@ from apps.common.admin import (
 from utils.ulid import validate_ulid
 
 from .change_batches import managed_kinds
-from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+from .dataloaders import load_adjusted_hours
+from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 
 if typing.TYPE_CHECKING:
     from apps.user.models import User
@@ -29,9 +31,30 @@ if typing.TYPE_CHECKING:
 class ContractTaskInline(UserResourceTabularInline):
     model = Task
     ordering = ("pk",)
+    autocomplete_fields = ("repository",)
     can_delete = False
     # New tasks get a generated client id
     readonly_fields = ("client_id",)
+
+
+class HoursMovedInInline(UserResourceTabularInline):
+    model = ContractChange
+    fk_name = "to_contract"
+    fields = ("from_contract", "date", "hours", "description")
+    autocomplete_fields = ("from_contract",)
+    verbose_name = "hours moved in"
+    verbose_name_plural = "Hours moved in"
+    extra = 0
+
+
+class HoursMovedOutInline(UserResourceTabularInline):
+    model = ContractChange
+    fk_name = "from_contract"
+    fields = ("to_contract", "date", "hours", "description")
+    autocomplete_fields = ("to_contract",)
+    verbose_name = "hours moved out"
+    verbose_name_plural = "Hours moved out"
+    extra = 0
 
 
 @admin.register(Contract)
@@ -44,14 +67,27 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
         AutocompleteFilterFactory("Project", "project"),
         AutocompleteFilterFactory("Created By", "created_by"),
         "is_archived",
+        "is_catch_all",
+        "kind",
+        "status",
     )
     autocomplete_fields = ("project",)
-    list_display = ("name", "created_by", "get_project", "is_archived")
-    inlines = [ContractTaskInline]
+    list_display = ("name", "created_by", "get_project", "kind", "status", "start_date", "end_date", "is_archived")
+    inlines = [HoursMovedInInline, HoursMovedOutInline, ContractTaskInline]
+    readonly_fields = ("adjusted_hours", "get_scoping_folder")
+
+    @admin.display(description="Adjusted hours")
+    def adjusted_hours(self, obj: Contract) -> float | None:
+        return load_adjusted_hours([obj.pk])[0]
+
+    @admin.display(description="Scoping folder")
+    def get_scoping_folder(self, obj):
+        folder = obj.scoping_folder if obj.pk else None
+        return folder or _("Needs a slug on the client, the project and the contract")
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:
-        return super().get_queryset(request).select_related("created_by", "project")
+        return super().get_queryset(request).select_related("created_by", "project__project_client")
 
     @admin.display(ordering="project__name", description="Project")
     def get_project(self, obj):
@@ -60,15 +96,15 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
 
 @admin.register(Task)
 class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
-    search_fields = ("name",)
+    search_fields = ("name", "epic_code")
     list_filter = (
         AutocompleteFilterFactory("Project", "contract__project"),
         AutocompleteFilterFactory("Contract", "contract"),
         AutocompleteFilterFactory("Created By", "created_by"),
         "is_archived",
     )
-    autocomplete_fields = ("contract",)
-    list_display = ("name", "created_by", "get_project", "get_contract", "is_archived")
+    autocomplete_fields = ("contract", "repository")
+    list_display = ("name", "epic_code", "created_by", "get_project", "get_contract", "is_archived")
 
     @typing.override
     def get_queryset(self, request: HttpRequest) -> models.QuerySet[Contract]:
@@ -152,6 +188,7 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
         "duration",
         "duration_adjustment",
         "is_billable",
+        "billed_contract",
     )
     list_filter = (
         ("date", DateRangeQuickSelectListFilterBuilder()),
@@ -160,12 +197,14 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
         "is_billable",
         AutocompleteFilterFactory("Project", "task__contract__project"),
         AutocompleteFilterFactory("Contract", "task__contract"),
+        AutocompleteFilterFactory("Billed contract", "billed_contract"),
         AutocompleteFilterFactory("Task", "task"),
         AutocompleteFilterFactory("User", "user"),
     )
     autocomplete_fields = (
         "user",
         "task",
+        "billed_contract",
     )
     list_display = (
         "get_contract",
