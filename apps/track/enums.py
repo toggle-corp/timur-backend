@@ -61,6 +61,10 @@ class TimeEntryAggregateGroupByEnum(Enum):
     DEPARTMENT = strawberry.enum_value("department", description="Department of the user")
     PROJECT = strawberry.enum_value("project", description="Project of the task's contract")
     CONTRACT = strawberry.enum_value("contract", description="Contract of the task")
+    BILLED_CONTRACT = strawberry.enum_value(
+        "billed_contract",
+        description="Contract the client is billed for: the entry's billed contract, else the contract of the task",
+    )
     TASK = "task"
     CLIENT = strawberry.enum_value("client", description="Client of the project")
     DATE = "date"

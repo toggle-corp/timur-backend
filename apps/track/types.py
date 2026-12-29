@@ -347,6 +347,10 @@ class TimeEntryAggregateRowType:
     )
     project_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
     contract_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
+    billed_contract_id: strawberry.ID | None = strawberry.field(
+        default=None,
+        metadata=field_scope(ApiTokenScope.PROJECT_READ),
+    )
     task_id: strawberry.ID | None = None
     client_id: strawberry.ID | None = strawberry.field(default=None, metadata=field_scope(ApiTokenScope.PROJECT_READ))
     date: datetime.date | None = None
@@ -383,6 +387,7 @@ class TimeEntryAggregateRowType:
             department=None if department is None else User.Department(department),
             project_id=_id(row.get("key_project")),
             contract_id=_id(row.get("key_contract")),
+            billed_contract_id=_id(row.get("key_billed_contract")),
             task_id=_id(row.get("key_task")),
             client_id=_id(row.get("key_client")),
             date=row.get("key_date"),

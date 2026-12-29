@@ -84,6 +84,7 @@ Rows are always ordered by the group keys ascending after the requested order, s
 | `DEPARTMENT` | `department` | Department of the owner. Empty for users without one |
 | `PROJECT` | `projectId`, `project` | Project of the task's contract |
 | `CONTRACT` | `contractId`, `contract` | Contract of the task |
+| `BILLED_CONTRACT` | `billedContractId` | Contract the client is billed for: the entry's billed contract, else the contract of the task |
 | `TASK` | `taskId`, `task` | Task |
 | `CLIENT` | `clientId`, `client` | Client of the project |
 | `DATE` | `date` | Date of the entry |
