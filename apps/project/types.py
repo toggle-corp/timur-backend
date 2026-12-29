@@ -151,6 +151,25 @@ class ProjectType(UserResourceTypeMixin):
     async def deadlines(self, root: strawberry.Parent[Project], info: Info) -> list[DeadlineType]:
         return await info.context.dl.project.load_deadlines.load(root.id)
 
+    @strawberry_django.field(
+        description=(
+            "Actual hours of the project's contracts. Leaves out archived, proposed, lost and catch-all contracts; "
+            "null when none of the others has actual hours"
+        ),
+    )
+    async def total_actual_hours(self, root: strawberry.Parent[Project], info: Info) -> float | None:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).actual
+
+    @strawberry_django.field(description="Adjusted hours of the contracts that `totalActualHours` counts")
+    async def total_adjusted_hours(self, root: strawberry.Parent[Project], info: Info) -> float | None:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).adjusted
+
+    @strawberry_django.field(
+        description="Number of contracts that `totalActualHours` would count, but that have no actual hours yet",
+    )
+    async def contracts_without_hours(self, root: strawberry.Parent[Project], info: Info) -> int:
+        return (await info.context.dl.track.load_project_hours.load(root.pk)).contracts_without_hours
+
     @strawberry_django.field(description="Repositories of the project, active ones first")
     async def repositories(self, root: strawberry.Parent[Project], info: Info) -> list[ProjectRepositoryType]:
         return await info.context.dl.project.load_repositories.load(root.id)

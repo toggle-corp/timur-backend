@@ -1296,6 +1296,19 @@ type ProjectType implements UserResourceTypeMixin {
   contractor: ContractorType!
   deadlines: [DeadlineType!]!
 
+  """
+  Actual hours of the project's contracts. Leaves out archived, proposed, lost and catch-all contracts; null when none of the others has actual hours
+  """
+  totalActualHours: Float
+
+  """Adjusted hours of the contracts that `totalActualHours` counts"""
+  totalAdjustedHours: Float
+
+  """
+  Number of contracts that `totalActualHours` would count, but that have no actual hours yet
+  """
+  contractsWithoutHours: Int!
+
   """Repositories of the project, active ones first"""
   repositories: [ProjectRepositoryType!]!
 

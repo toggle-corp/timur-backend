@@ -1,3 +1,4 @@
+import dataclasses
 import typing
 from collections import defaultdict
 
@@ -100,6 +101,36 @@ def load_adjusted_hours(keys: list[int]) -> list[float | None]:
     return [_map.get(key) for key in keys]
 
 
+@dataclasses.dataclass
+class ProjectHours:
+    """
+    Hours of a project's open contracts. Proposed and lost contracts aren't signed, and catch-all ones have no agreed
+    hours. The sums are None when no contract has actual hours
+    """
+
+    actual: float | None = None
+    adjusted: float | None = None
+    contracts_without_hours: int = 0
+
+
+def load_project_hours(keys: list[int]) -> list[ProjectHours]:
+    contracts = list(
+        Contract.objects.filter(project__in=keys, is_archived=False, is_catch_all=False)
+        .exclude(status__in=(Contract.Status.PROPOSED, Contract.Status.LOST))
+        .values_list("pk", "project", "actual_hours"),
+    )
+    adjusted_hours = load_adjusted_hours([pk for pk, _, _ in contracts])
+    _map: dict[int, ProjectHours] = defaultdict(ProjectHours)
+    for (_, project_id, actual), adjusted in zip(contracts, adjusted_hours, strict=True):
+        hours = _map[project_id]
+        if actual is None or adjusted is None:
+            hours.contracts_without_hours += 1
+            continue
+        hours.actual = round((hours.actual or 0) + actual, 2)
+        hours.adjusted = round((hours.adjusted or 0) + adjusted, 2)
+    return [_map[key] for key in keys]
+
+
 class TrackDataLoader:
     @cached_property
     def load_task(self):
@@ -136,3 +167,7 @@ class TrackDataLoader:
     @cached_property
     def load_adjusted_hours(self):
         return DataLoader(load_fn=sync_to_async(load_adjusted_hours))
+
+    @cached_property
+    def load_project_hours(self):
+        return DataLoader(load_fn=sync_to_async(load_project_hours))

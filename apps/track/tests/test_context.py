@@ -9,6 +9,7 @@ from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.project.models import Client, Project, ProjectRepository, ProjectSlackChannel
+from apps.track.dataloaders import load_project_hours
 from apps.track.factories import ContractFactory, TaskFactory
 from apps.track.models import Contract, ContractChange
 
@@ -289,6 +290,63 @@ class TestValidation(ScopeTestCase):
                 "totalEstimatedHours": 90,
                 "changes": [{"hours": hours} for hours in changes],
             }
+
+    def test_total_hours_of_projects(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        project_kwargs = dict(
+            project_client=self.task.contract.project.project_client,
+            contractor=self.task.contract.project.contractor,
+            **ur,
+        )
+        project, other, no_hours, empty = ProjectFactory.create_batch(4, **project_kwargs)
+        first = ContractFactory.create(project=project, actual_hours=100, status=Contract.Status.ACTIVE, **ur)
+        # Contracts without a status count too
+        second = ContractFactory.create(project=project, actual_hours=200, **ur)
+        ContractFactory.create(project=project, total_estimated_hours=50, **ur)
+        for not_counted in (
+            dict(is_archived=True),
+            dict(is_catch_all=True),
+            dict(status=Contract.Status.PROPOSED),
+            dict(status=Contract.Status.LOST),
+        ):
+            ContractFactory.create(project=project, actual_hours=1000, **not_counted, **ur)
+        elsewhere = ContractFactory.create(project=other, actual_hours=40, **ur)
+        ContractFactory.create(project=no_hours, total_estimated_hours=50, **ur)
+        for from_contract, to_contract, hours in ((first, second, 20), (first, elsewhere, 5), (None, second, 0.5)):
+            ContractChange.objects.create(
+                from_contract=from_contract,
+                to_contract=to_contract,
+                date=datetime.date(2026, 8, 15),
+                hours=hours,
+                description="Moved",
+                **ur,
+            )
+        query = """
+            query ($pk: ID!) {
+              private { project(pk: $pk) { totalActualHours totalAdjustedHours contractsWithoutHours } }
+            }
+        """
+        for expected_project, expected in (
+            (project, (300, 295.5, 1)),
+            (other, (40, 45, 0)),
+            (no_hours, (None, None, 1)),
+            (empty, (None, None, 0)),
+        ):
+            content = self.token_query(query, [S.PROJECT_READ], {"pk": self.gID(expected_project.pk)})
+            assert tuple(content["data"]["private"]["project"].values()) == expected
+
+    def test_total_hours_of_many_projects_take_the_same_queries(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        projects = ProjectFactory.create_batch(
+            3,
+            project_client=self.task.contract.project.project_client,
+            contractor=self.task.contract.project.contractor,
+            **ur,
+        )
+        for project in projects:
+            ContractFactory.create_batch(2, project=project, actual_hours=10, **ur)
+        with self.assertNumQueries(4):
+            assert [hours.actual for hours in load_project_hours([project.pk for project in projects])] == [20, 20, 20]
 
     def test_hour_changes_need_two_different_contracts_and_positive_hours(self):
         ur = dict(created_by=self.user, modified_by=self.user)
