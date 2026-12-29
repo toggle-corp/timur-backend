@@ -55,6 +55,8 @@ A staff user with `user.change_user` who is not a superuser can change only:
 
 The other fields are read only for them, and the server ignores or rejects changes to them in a hand-built POST (`UserAdmin` in `apps/user/admin.py`). Superusers keep the stock Django user admin.
 
+The context fields and the birthday of a person show only to the person and to users with `user.view_user_context`. The admin search can't filter by them.
+
 ## Change batches in admin
 
 Track > Change batches is read only. Users with `track.view_changebatch` see the batches of the kinds they can manage (`managed_kinds`), and the items of those kinds inline. Superusers see every kind. The availability history of journals needs `journal.view_journalavailabilityhistory`.

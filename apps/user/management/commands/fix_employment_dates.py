@@ -40,6 +40,13 @@ class Command(BaseCommand):
             if not user.is_active and user.left_on is None:
                 if last_date is None:
                     self.stdout.write(self.style.WARNING(f"User {user.pk}: inactive without logged days, left_on not set"))
+                elif user.joined_on is not None and last_date < user.joined_on:
+                    self.stdout.write(
+                        self.style.WARNING(
+                            f"User {user.pk}: last logged on {last_date}, before joining on {user.joined_on},"
+                            " left_on not set",
+                        ),
+                    )
                 else:
                     user.left_on = last_date
                     update_fields.append("left_on")

@@ -22,6 +22,9 @@ class User(AbstractUser):
 
     EMAIL_FIELD = USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
+    CONTEXT_FIELDS = ("focus_areas", "skills", "growing_into", "responsibilities", "notes")
+    # Shown in the admin only to viewers who can see the person's context
+    PRIVATE_FIELDS = (*CONTEXT_FIELDS, "birthday")
 
     username = None
     email = models.EmailField(unique=True)
@@ -89,13 +92,18 @@ class User(AbstractUser):
         """GitHub usernames are case-insensitive."""
         return value.lower() if value else None
 
+    def context_visible_to(self, viewer) -> bool:
+        """The person themself, and people with the permission to view other users' context."""
+        return viewer.is_authenticated and (viewer.pk == self.pk or viewer.has_perm("user.view_user_context"))
+
     @typing.override
     def clean(self):
         super().clean()
         # Before the uniqueness check, which compares the stored lower case value
         self.github_username = self.normalize_github_username(self.github_username)
         if self.joined_on and self.left_on and self.left_on < self.joined_on:
-            raise ValidationError({"left_on": _("The leaving date can't be before the joining date.")})
+            # Not tied to a field: a form that shows the dates read only can't put an error on them
+            raise ValidationError(_("The leaving date can't be before the joining date."))
 
     @typing.override
     def save(self, *args, **kwargs):

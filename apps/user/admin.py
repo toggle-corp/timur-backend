@@ -168,7 +168,7 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
                     "Visible to the person, to people with the permission to view other users' context, and to"
                     " their agents.",
                 ),
-                "fields": ("focus_areas", "skills", "growing_into", "responsibilities", "notes"),
+                "fields": User.CONTEXT_FIELDS,
             },
         ),
     )
@@ -181,6 +181,20 @@ class UserAdmin(DjangoQLSearchMixin, DjangoUserAdmin):
             },
         ),
     )
+
+    @typing.override
+    def get_fieldsets(self, request: HttpRequest, obj=None) -> typing.Any:
+        """
+        Leaves out the context and the birthday of people whose context the viewer can't see
+        """
+        fieldsets = super().get_fieldsets(request, obj)
+        if obj is None or typing.cast("User", obj).context_visible_to(request.user):
+            return fieldsets
+        visible = [
+            (name, {**options, "fields": tuple(field for field in options["fields"] if field not in User.PRIVATE_FIELDS)})
+            for name, options in fieldsets
+        ]
+        return [(name, options) for name, options in visible if options["fields"]]
 
     @typing.override
     def get_readonly_fields(self, request: HttpRequest, obj=None):

@@ -26,6 +26,12 @@ class TestFixEmploymentDates(TestCase):
         cls.leaver = UserFactory.create(date_joined=cls.JOINED, is_active=False)
         # Left with a leaving date
         cls.left = UserFactory.create(date_joined=cls.JOINED, is_active=False, left_on=datetime.date(2024, 2, 20))
+        # Last logged before joining
+        cls.rejoined = UserFactory.create(
+            date_joined=cls.JOINED,
+            is_active=False,
+            joined_on=datetime.date(2025, 3, 4),
+        )
         ur_kwargs = dict(created_by=cls.early, modified_by=cls.early)
         project = ProjectFactory.create(
             project_client=ClientFactory.create(**ur_kwargs),
@@ -41,6 +47,7 @@ class TestFixEmploymentDates(TestCase):
             (cls.leaver, "2024-02-09", TimeEntry.Status.DONE),
             (cls.leaver, "2024-02-12", TimeEntry.Status.TODO),
             (cls.left, "2024-02-09", TimeEntry.Status.DONE),
+            (cls.rejoined, "2024-02-09", TimeEntry.Status.DONE),
         ]:
             TimeEntryFactory.create(user=user, task=task, date=date, status=status, duration=60)
 
@@ -59,3 +66,4 @@ class TestFixEmploymentDates(TestCase):
         assert (timezone.localdate(joined), left_on) == (datetime.date(2024, 2, 1), None)
         assert self._get_dates(self.leaver) == (self.JOINED, datetime.date(2024, 2, 9))
         assert self._get_dates(self.left) == (self.JOINED, datetime.date(2024, 2, 20))
+        assert self._get_dates(self.rejoined) == (self.JOINED, None)

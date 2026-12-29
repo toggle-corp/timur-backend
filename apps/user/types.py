@@ -18,11 +18,6 @@ from utils.strawberry.types import string_field
 from .models import User
 
 
-def can_view_context(viewer, user: User) -> bool:
-    """The person themself, and people with the permission to view other users' context."""
-    return viewer.is_authenticated and (viewer.pk == user.pk or viewer.has_perm("user.view_user_context"))
-
-
 @type_scope(ApiTokenScope.PEOPLE_CONTEXT_READ)
 @strawberry_django.type(User)
 class UserContextType:
@@ -72,7 +67,7 @@ class UserBaseType:
         metadata=field_scope(ApiTokenScope.PEOPLE_CONTEXT_READ),
     )
     async def context(self, user: strawberry.Parent[User], info: Info) -> UserContextType | None:
-        allowed = await sync_to_async(can_view_context)(info.context.request.user, user)
+        allowed = await sync_to_async(user.context_visible_to)(info.context.request.user)
         return typing.cast("UserContextType", user) if allowed else None
 
 

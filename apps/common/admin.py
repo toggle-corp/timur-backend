@@ -21,12 +21,10 @@ from reversion.admin import VersionAdmin as OgVersionAdmin
 from reversion.models import Revision, Version, VersionQuerySet
 
 from apps.api_token.models import ApiToken
+from apps.user.models import User
 
 from .models import Event, UserResource
 from .tasks import sync_rows_with_google_calendar
-
-if typing.TYPE_CHECKING:
-    from apps.user.models import User
 
 DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 
@@ -36,8 +34,8 @@ class AdminDjangoQLSchema(DjangoQLSchema):
     """
     DjangoQL schema of the admin search. Leaves out API tokens, social login accounts, tokens and apps, email
     addresses and their confirmations, the admin log, and the version history (the log and the history hold copies
-    of other models' data), so a search can't reach them through a relation. The base schema already leaves out
-    `password`
+    of other models' data), so a search can't reach them through a relation. Also leaves out the context and the
+    birthday of people, which the user admin shows only to some viewers. The base schema already leaves out `password`
     """
 
     exclude = (
@@ -54,6 +52,7 @@ class AdminDjangoQLSchema(DjangoQLSchema):
     # Model -> field names the search leaves out
     hidden_fields: typing.ClassVar[dict[type[models.Model], frozenset[str]]] = {
         ApiToken: frozenset({"hash"}),
+        User: frozenset(User.PRIVATE_FIELDS),
     }
 
     @typing.override
