@@ -1,15 +1,88 @@
+import datetime
+import re
 import typing
 
 from rest_framework import serializers
 
+from apps.common.models import Event
 from apps.common.serializers import TempClientIdMixin
+from apps.project.models import Deadline
+from apps.standup.models import Quote
+from apps.user.models import User
 from utils.strawberry.serializers import (
     CustomCharField,
     IntegerIDField,
+    StringIDField,
     TimeDurationField,
 )
+from utils.ulid import validate_ulid
 
-from .models import TimeEntry
+from .models import Contract, Task, TimeEntry
+
+if typing.TYPE_CHECKING:
+    from django.db import models
+
+# Context key of the related rows a batch loads for all its items, by serializer class and field name
+BATCH_RELATED_ROWS = "batch_related_rows"
+
+ID_RE = re.compile(r"[0-9]{1,18}")
+
+# Bounds of the estimated hours of a task or a contract that a batch sets
+MAX_ESTIMATED_HOURS = 1_000_000
+ESTIMATED_HOURS_KWARGS = {"min_value": 0, "max_value": MAX_ESTIMATED_HOURS}
+
+
+def parse_id(value) -> int | None:
+    """
+    The positive id in an `ID` input, or None. Only ASCII digits count: `int()` also reads other Unicode digits,
+    underscores, signs and surrounding spaces
+    """
+    if not isinstance(value, str) or not ID_RE.fullmatch(value):
+        return None
+    return int(value) or None
+
+
+class BatchPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
+    """
+    Reads the related row from the rows the batch loaded for all its items, when the context holds them. A value that
+    isn't loaded, e.g. an invalid id, is read as by `PrimaryKeyRelatedField`, with the same errors. A string id must
+    be ASCII digits (see `parse_id`)
+    """
+
+    def to_pk(self, data) -> typing.Any:
+        """
+        The primary key that `PrimaryKeyRelatedField` looks up for `data`, or None when `data` isn't one
+        """
+        if isinstance(data, str) and parse_id(data) is None:
+            return None
+        try:
+            if self.pk_field is not None:
+                data = typing.cast("serializers.Field", self.pk_field).to_internal_value(data)
+            if isinstance(data, bool):
+                return None
+            pk_field = typing.cast("models.Field", self.get_queryset().model._meta.pk)
+            return pk_field.get_prep_value(data)
+        except (TypeError, ValueError, serializers.ValidationError):
+            return None
+
+    @typing.override
+    def to_internal_value(self, data):
+        if isinstance(data, str) and parse_id(data) is None:
+            self.fail("incorrect_type", data_type=type(data).__name__)
+        rows = self.context.get(BATCH_RELATED_ROWS, {}).get((type(self.parent), self.field_name))
+        if rows is not None:
+            pk = self.to_pk(data)
+            if pk in rows:
+                return rows[pk]
+        return super().to_internal_value(data)
+
+
+class BatchSerializerMixin(serializers.ModelSerializer):
+    """
+    A serializer that validates the items of a batch: its relation fields read the rows the batch loaded
+    """
+
+    serializer_related_field = BatchPrimaryKeyRelatedField
 
 
 # FIXME: Use UserResourceSerializer later instead of TempClientIdMixin
@@ -31,6 +104,14 @@ class TimeEntrySerializer(TempClientIdMixin, serializers.ModelSerializer):
             "client_id",
         )
 
+    def validate_start_time(self, start_time: datetime.time | None) -> datetime.time | None:
+        """
+        The column has no time zone and keeps the time as sent, so an offset is dropped
+        """
+        if start_time is None:
+            return None
+        return start_time.replace(tzinfo=None)
+
     # TODO: Lock changes per project
     @typing.override
     def create(self, validated_data):
@@ -47,3 +128,315 @@ class TimeEntryBulkSerializer(TimeEntrySerializer):
             "id",
             *TimeEntrySerializer.Meta.fields,
         )
+
+
+class TimeEntryBatchCreateSerializer(BatchSerializerMixin, TimeEntrySerializer):
+    """
+    A time entry that a batch creates for any user. Only used to validate: the batch writes the entry.
+    """
+
+    user = BatchPrimaryKeyRelatedField(queryset=User.objects.all())
+    client_id = StringIDField()
+
+    class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        fields = (
+            "user",
+            *TimeEntrySerializer.Meta.fields,
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class TimeEntryBatchRestoreSerializer(TimeEntryBatchCreateSerializer):
+    """
+    The values of a time entry that a batch restores. Entries that clients created before client ids were checked can
+    hold client ids that aren't ULIDs
+    """
+
+    @typing.override
+    def validate_client_id(self, client_id: str) -> str:
+        return client_id
+
+
+class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
+    """
+    Changes a batch makes to an existing time entry. The owner and client id can't change.
+    Only used to validate: the batch writes the entry.
+    """
+
+    id = IntegerIDField()
+
+    class Meta(TimeEntrySerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        fields = (
+            "id",
+            "task",
+            "date",
+            "type",
+            "description",
+            "status",
+            "duration",
+            "start_time",
+        )
+        extra_kwargs = {
+            "task": {"required": False},
+            "date": {"required": False},
+            "status": {"required": False},
+        }
+
+
+class TaskBatchCreateSerializer(BatchSerializerMixin):
+    """
+    A task that a batch creates. Only used to validate: the batch writes the task.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Task
+        fields = (
+            "name",
+            "contract",
+            "estimated_hours",
+            "client_id",
+        )
+        extra_kwargs = {"estimated_hours": ESTIMATED_HOURS_KWARGS}
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class TaskBatchRestoreSerializer(TaskBatchCreateSerializer):
+    """
+    The values of a task that a batch restores. A stored task can hold estimated hours out of the bounds, e.g. one
+    saved in Django admin
+    """
+
+    class Meta(TaskBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        extra_kwargs = {}
+
+
+class TaskBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing task. The client id can't change.
+    Only used to validate: the batch writes the task.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Task
+        fields = (
+            "id",
+            "name",
+            "contract",
+            "estimated_hours",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "contract": {"required": False},
+            "estimated_hours": ESTIMATED_HOURS_KWARGS,
+        }
+
+
+class ContractBatchCreateSerializer(BatchSerializerMixin):
+    """
+    A contract that a batch creates. Only used to validate: the batch writes the contract.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Contract
+        fields = (
+            "name",
+            "project",
+            "description",
+            "total_estimated_hours",
+            "client_id",
+        )
+        extra_kwargs = {"total_estimated_hours": ESTIMATED_HOURS_KWARGS}
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class ContractBatchRestoreSerializer(ContractBatchCreateSerializer):
+    """
+    The values of a contract that a batch restores. A stored contract can hold total estimated hours out of the
+    bounds, e.g. one saved in Django admin
+    """
+
+    class Meta(ContractBatchCreateSerializer.Meta):  # type: ignore[reportIncompatibleVariab]
+        extra_kwargs = {}
+
+
+class ContractBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing contract. The client id can't change.
+    Only used to validate: the batch writes the contract.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Contract
+        fields = (
+            "id",
+            "name",
+            "project",
+            "description",
+            "total_estimated_hours",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "project": {"required": False},
+            "total_estimated_hours": ESTIMATED_HOURS_KWARGS,
+        }
+
+
+class DeadlineBatchCreateSerializer(BatchSerializerMixin):
+    """
+    A deadline that a batch creates. Only used to validate: the batch writes the deadline.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Deadline
+        fields = (
+            "name",
+            "description",
+            "project",
+            "contract",
+            "is_external",
+            "start_date",
+            "end_date",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class DeadlineBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing deadline. The client id can't change.
+    Only used to validate: the batch writes the deadline.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Deadline
+        fields = (
+            "id",
+            "name",
+            "description",
+            "project",
+            "contract",
+            "is_external",
+            "start_date",
+            "end_date",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "project": {"required": False},
+            "start_date": {"required": False},
+            "end_date": {"required": False},
+        }
+
+
+class EventBatchCreateSerializer(BatchSerializerMixin):
+    """
+    An event that a batch creates. Only used to validate: the batch writes the event.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Event
+        fields = (
+            "name",
+            "description",
+            "type",
+            "start_date",
+            "end_date",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class EventBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing event. The client id can't change.
+    Only used to validate: the batch writes the event.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Event
+        fields = (
+            "id",
+            "name",
+            "description",
+            "type",
+            "start_date",
+            "end_date",
+        )
+        extra_kwargs = {
+            "name": {"required": False},
+            "start_date": {"required": False},
+            "end_date": {"required": False},
+        }
+
+
+class QuoteBatchCreateSerializer(BatchSerializerMixin):
+    """
+    A quote that a batch creates. Only used to validate: the batch writes the quote.
+    """
+
+    client_id = StringIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Quote
+        fields = (
+            "text",
+            "author",
+            "auto_select",
+            "client_id",
+        )
+
+    def validate_client_id(self, client_id: str) -> str:
+        validate_ulid(client_id)
+        return client_id
+
+
+class QuoteBatchUpdateSerializer(BatchSerializerMixin):
+    """
+    Changes a batch makes to an existing quote. The client id can't change.
+    Only used to validate: the batch writes the quote.
+    """
+
+    id = IntegerIDField()
+
+    class Meta:  # type: ignore[reportIncompatibleVariab]
+        model = Quote
+        fields = (
+            "id",
+            "text",
+            "author",
+            "auto_select",
+        )
+        extra_kwargs = {
+            "text": {"required": False},
+            "author": {"required": False},
+        }

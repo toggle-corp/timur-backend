@@ -2,7 +2,9 @@ import dataclasses
 import datetime
 import logging
 import typing
+from collections.abc import Sequence
 
+from django.conf import settings
 from django.db import models
 from django.http import HttpRequest, HttpResponseServerError, JsonResponse
 from django.http.response import HttpResponseBase
@@ -13,6 +15,7 @@ from strawberry.types.execution import PreExecutionError
 
 from main.graphql.errors import REQUEST_EXCEPTIONS, classify_request_error
 from main.logging import log_extra
+from utils.network import IPAddress, IPNetwork, in_networks, parse_ip_address
 
 from .models import ApiToken
 
@@ -26,12 +29,22 @@ class ApiTokenAuthError(Exception):
     TOKEN_EXPIRED = "token_expired"
     TOKEN_REVOKED = "token_revoked"
     USER_INACTIVE = "user_inactive"
+    NETWORK_NOT_ALLOWED = "network_not_allowed"
 
     MESSAGES: typing.ClassVar[dict[str, str]] = {
         INVALID_TOKEN: "Invalid API token",
         TOKEN_EXPIRED: "API token has expired",
         TOKEN_REVOKED: "API token has been revoked",
         USER_INACTIVE: "User of this API token is inactive",
+        NETWORK_NOT_ALLOWED: "API token can't be used from this network",
+    }
+    STATUSES: typing.ClassVar[dict[str, int]] = {
+        INVALID_TOKEN: 401,
+        TOKEN_EXPIRED: 401,
+        TOKEN_REVOKED: 401,
+        USER_INACTIVE: 401,
+        # A valid token used from a network it isn't allowed on
+        NETWORK_NOT_ALLOWED: 403,
     }
 
     def __init__(self, code: str, token: ApiToken | None = None):
@@ -39,12 +52,17 @@ class ApiTokenAuthError(Exception):
         self.token = token
         super().__init__(self.MESSAGES[code])
 
+    @property
+    def status(self) -> int:
+        return self.STATUSES[self.code]
+
     def as_response(self) -> JsonResponse:
         response = JsonResponse(
             {"errors": [{"message": str(self), "extensions": {"code": self.code}}]},
-            status=401,
+            status=self.status,
         )
-        response["WWW-Authenticate"] = f'Bearer error="invalid_token", error_description="{self.code}"'
+        if self.status == 401:
+            response["WWW-Authenticate"] = f'Bearer error="invalid_token", error_description="{self.code}"'
         return response
 
 
@@ -76,9 +94,10 @@ def get_secret_prefix(secret: str) -> str | None:
     return prefix
 
 
-async def authenticate_secret(secret: str) -> ApiToken:
+async def authenticate_secret(secret: str, client_ip: str | None) -> ApiToken:
     """
-    Raises ApiTokenAuthError when the token can't be used.
+    Raises ApiTokenAuthError when the token can't be used. The network check (`client_ip`, see `get_client_ip`) runs
+    last, so `network_not_allowed` means a valid token used from a network it isn't allowed on.
     """
     if not secret.startswith(ApiToken.SECRET_PREFIX):
         raise ApiTokenAuthError(ApiTokenAuthError.INVALID_TOKEN)
@@ -91,6 +110,8 @@ async def authenticate_secret(secret: str) -> ApiToken:
         raise ApiTokenAuthError(ApiTokenAuthError.TOKEN_EXPIRED, token)
     if not token.user.is_active:
         raise ApiTokenAuthError(ApiTokenAuthError.USER_INACTIVE, token)
+    if not token.is_network_allowed(client_ip):
+        raise ApiTokenAuthError(ApiTokenAuthError.NETWORK_NOT_ALLOWED, token)
     return token
 
 
@@ -103,13 +124,58 @@ async def touch_last_used_at(token: ApiToken):
     )
 
 
+def resolve_client_ip(
+    remote_addr: str | None,
+    forwarded_for: str | None,
+    trusted: Sequence[IPNetwork],
+) -> IPAddress | None:
+    """
+    The client IP behind the trusted proxies, failing closed (None) when it can't be determined.
+
+    A peer (`remote_addr`) outside `trusted` is the client and `forwarded_for` is ignored. Otherwise the comma-separated
+    `forwarded_for` entries are walked from the right, skipping trusted proxy hops; the first untrusted entry is the
+    client. Entries left of it can be set by the client and are never read.
+
+    Returns None when `remote_addr` is missing or not an IP, when a trusted peer sent no `forwarded_for`, when an entry
+    reached in the walk is not a bare IP (empty, `unknown`, with a port, ...), or when every entry is trusted.
+    IPv4-mapped IPv6 addresses are compared and returned as IPv4.
+    """
+    peer = parse_ip_address(remote_addr)
+    if peer is None:
+        return None
+    if not in_networks(peer, trusted):
+        return peer
+    if not forwarded_for:
+        return None
+    for entry in reversed(forwarded_for.split(",")):
+        address = parse_ip_address(entry.strip())
+        if address is None:
+            return None
+        if not in_networks(address, trusted):
+            return address
+    return None
+
+
 def get_client_ip(request: HttpRequest) -> str | None:
     """
-    The rightmost X-Forwarded-For entry is the one added by our ingress; entries to its left come from the client.
+    The client IP of the request (see `resolve_client_ip`), trusting X-Forwarded-For only from the proxies in
+    `settings.TRUSTED_PROXY_NETWORKS`. None when it can't be determined. X-Real-IP and Forwarded are never read.
     """
-    if forwarded_for := request.META.get("HTTP_X_FORWARDED_FOR"):
-        return forwarded_for.split(",")[-1].strip()
-    return request.META.get("REMOTE_ADDR")
+    address = resolve_client_ip(
+        request.META.get("REMOTE_ADDR"),
+        request.META.get("HTTP_X_FORWARDED_FOR"),
+        typing.cast("tuple[IPNetwork, ...]", settings.TRUSTED_PROXY_NETWORKS),
+    )
+    return None if address is None else str(address)
+
+
+def client_ip_log_context(request: HttpRequest) -> dict[str, str | None]:
+    """
+    `ip` is the client IP; when it can't be determined, `remote_addr` keeps the peer address.
+    """
+    if (ip := get_client_ip(request)) is not None:
+        return {"ip": ip}
+    return {"ip": None, "remote_addr": request.META.get("REMOTE_ADDR")}
 
 
 class AuditResult:
@@ -121,6 +187,8 @@ class AuditResult:
     """Rejected by the view (e.g. a malformed body, no query, a mutation over GET) or failed with HTTP 500."""
     UNAUTHORIZED = "unauthorized"
     """The token was not accepted (HTTP 401)."""
+    FORBIDDEN = "forbidden"
+    """A valid token was used from a network it isn't allowed on (HTTP 403)."""
 
 
 @dataclasses.dataclass
@@ -193,7 +261,7 @@ def log_token_request(request: HttpRequest, token: ApiToken, response: HttpRespo
         "token_id": token.pk,
         "user_id": token.user_id,
         "operation_name": audit.operation_name,
-        "ip": get_client_ip(request),
+        **client_ip_log_context(request),
         "status": response.status_code,
         "result": audit.result,
     }
@@ -216,9 +284,9 @@ def log_auth_failure(request: HttpRequest, error: ApiTokenAuthError):
                 "token_id": error.token.pk if error.token else None,
                 "user_id": error.token.user_id if error.token else None,
                 "token_prefix": get_secret_prefix(secret),
-                "ip": get_client_ip(request),
-                "status": 401,
-                "result": AuditResult.UNAUTHORIZED,
+                **client_ip_log_context(request),
+                "status": error.status,
+                "result": AuditResult.UNAUTHORIZED if error.status == 401 else AuditResult.FORBIDDEN,
                 "code": error.code,
             },
         ),
@@ -231,12 +299,13 @@ async def authenticate_request(request: HttpRequest) -> ApiToken | None:
 
     Returns None when the request has no Authorization header (session auth applies).
     On success the request user is replaced by the token's user; the session user is ignored.
-    Raises ApiTokenAuthError on failure; callers must not fall back to the session.
+    Raises ApiTokenAuthError on failure (also when the client IP is outside the token's allowed networks); callers
+    must not fall back to the session.
     """
     secret = get_bearer_secret(request)
     if secret is None:
         return None
-    token = await authenticate_secret(secret)
+    token = await authenticate_secret(secret, get_client_ip(request))
     request.user = token.user
     request.api_token = token  # type: ignore[reportAttributeAccessIssue]
     await touch_last_used_at(token)
@@ -255,8 +324,9 @@ async def dispatch_with_api_token(
     Wrap the GraphQL view's dispatch.
 
     Without an Authorization header the request goes to `dispatch` (session auth). With one, the token is
-    authenticated (401 on failure, never a session fallback) and one audit log line is written (also for 401s,
-    rejected requests and exceptions). Cache headers are set by `main.middlewares.GraphQLCacheHeadersMiddleware`.
+    authenticated (401 on failure, 403 from a network the token isn't allowed on, never a session fallback) and one
+    audit log line is written (also for 401s, 403s, rejected requests and exceptions). Cache headers are set by
+    `main.middlewares.GraphQLCacheHeadersMiddleware`.
     """
     if "Authorization" not in request.headers:
         return await dispatch()

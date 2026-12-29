@@ -24,6 +24,7 @@ class ApiTokenCreateSerializer(serializers.ModelSerializer):
         fields = (
             "name",
             "scopes",
+            "allowed_networks",
             "expires_at",
         )
         extra_kwargs = {
@@ -48,6 +49,10 @@ class ApiTokenCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(gettext("Select at least one scope."))
         # Stored explicitly so the token list shows the read scope that comes with a write scope
         return sorted(with_implied_scopes(scopes))
+
+    def validate_allowed_networks(self, allowed_networks: list[str]) -> list[str]:
+        # Omitted: the model default (office). Empty: any network.
+        return sorted(set(allowed_networks))
 
     def validate_expires_at(self, expires_at: datetime.datetime) -> datetime.datetime:
         now = timezone.now()

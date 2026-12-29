@@ -1,21 +1,192 @@
+import functools
 import typing
 
+from allauth.account.models import EmailAddress, EmailConfirmation
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialToken
 from django.contrib import admin
-from django.db import models
+from django.contrib.admin.models import LogEntry
+from django.contrib.admin.utils import unquote
+from django.contrib.admin.widgets import AdminTextInputWidget
+from django.contrib.auth import get_permission_codename
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import models, router, transaction
 from django.http import HttpRequest
+from django.shortcuts import get_object_or_404
 from django.utils.html import format_html
-from djangoql.admin import DjangoQLSearchMixin
+from django.utils.translation import gettext
+from djangoql.admin import DjangoQLSearchMixin as BaseDjangoQLSearchMixin
+from djangoql.schema import DjangoQLSchema
 from reversion.admin import VersionAdmin as OgVersionAdmin
+from reversion.models import Revision, Version, VersionQuerySet
+
+from apps.api_token.models import ApiToken
 
 from .models import Event, UserResource
-from .tasks import sync_event_with_google_calendar
+from .tasks import sync_rows_with_google_calendar
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 DjangoModel = typing.TypeVar("DjangoModel", bound=models.Model)
 
 
 # -- Abstracts
-class VersionAdmin(OgVersionAdmin):
+class AdminDjangoQLSchema(DjangoQLSchema):
+    """
+    DjangoQL schema of the admin search. Leaves out API tokens, social login accounts, tokens and apps, email
+    addresses and their confirmations, the admin log, and the version history (the log and the history hold copies
+    of other models' data), so a search can't reach them through a relation. The base schema already leaves out
+    `password`
+    """
+
+    exclude = (
+        ApiToken,
+        SocialAccount,
+        SocialToken,
+        SocialApp,
+        EmailAddress,
+        EmailConfirmation,
+        LogEntry,
+        Revision,
+        Version,
+    )
+    # Model -> field names the search leaves out
+    hidden_fields: typing.ClassVar[dict[type[models.Model], frozenset[str]]] = {
+        ApiToken: frozenset({"hash"}),
+    }
+
+    @typing.override
+    def get_fields(self, model):
+        hidden = self.hidden_fields.get(model, frozenset())
+        return [name for name in super().get_fields(model) if name not in hidden]
+
+
+class DjangoQLSearchMixin(BaseDjangoQLSearchMixin):
+    djangoql_schema = AdminDjangoQLSchema
+
+
+class LockOnPostAdminMixin:
+    """
+    On a POST inside a transaction (the change and delete forms), locks the row before the admin reads it, so the form
+    validates and saves the current row and holds the lock until the admin's transaction ends. A row deleted before
+    the lock gives the admin's "doesn't exist" redirect, so a change form save never inserts it again. Values the editor
+    posts overwrite the current ones
+    """
+
+    model: type[models.Model]
+
+    def get_object(self, request: HttpRequest, object_id: str, from_field: str | None = None):
+        using = router.db_for_write(self.model)
+        if request.method == "POST" and transaction.get_connection(using).in_atomic_block:
+            opts = self.model._meta
+            field = typing.cast("models.Field", opts.pk if from_field is None else opts.get_field(from_field))
+            try:
+                value = field.to_python(object_id)
+            except (ValidationError, ValueError):
+                return None
+            list(
+                self.model._base_manager.using(using)
+                .select_for_update()
+                .filter(**{field.name: value})
+                .values_list("pk", flat=True),
+            )
+        return super().get_object(request, object_id, from_field)  # type: ignore[reportAttributeAccessIssue]
+
+
+class VersionAdmin(LockOnPostAdminMixin, OgVersionAdmin):
+    """
+    Revert and recover act only on versions of this admin's model. Reverting a revision restores every object
+    in it, so a non-superuser needs the permission for every model in the revision
+    """
+
     history_latest_first = True
+
+    @staticmethod
+    def _versions() -> VersionQuerySet:
+        return typing.cast("VersionQuerySet", Version.objects.all())
+
+    def _check_revision_permission(self, request: HttpRequest, version: Version, action: str):
+        user = typing.cast("User", request.user)
+        if user.is_superuser:
+            return
+        content_type_ids = version.revision.version_set.values_list("content_type", flat=True)
+        for content_type in ContentType.objects.filter(pk__in=content_type_ids):
+            model = content_type.model_class()
+            if model is None:
+                raise PermissionDenied
+            perm = f"{model._meta.app_label}.{get_permission_codename(action, model._meta)}"
+            if not user.has_perm(perm):
+                raise PermissionDenied
+
+    @typing.override
+    def recover_view(self, request, version_id, extra_context=None):
+        version = get_object_or_404(self._versions().get_for_model(self.model), pk=version_id)
+        self._check_revision_permission(request, version, "add")
+        return super().recover_view(request, version_id, extra_context)
+
+    @typing.override
+    def revision_view(self, request, object_id, version_id, extra_context=None):
+        version = get_object_or_404(
+            self._versions().get_for_object_reference(self.model, unquote(object_id)),
+            pk=version_id,
+        )
+        self._check_revision_permission(request, version, "change")
+        return super().revision_view(request, object_id, version_id, extra_context)
+
+
+class ClientIdWidget(AdminTextInputWidget):
+    """
+    Text input with a button that fills it with a new ULID
+    """
+
+    class Media:
+        css = {"all": ("css/admin-client-id.css",)}
+        js = ("js/admin-client-id.js",)
+
+    @typing.override
+    def render(self, name, value, attrs=None, renderer=None):
+        html = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<span class="client-id-widget">{}'
+            '<button type="button" class="button" data-generate-ulid-for="{}">{}</button></span>',
+            html,
+            (attrs or {}).get("id", ""),
+            gettext("Generate ULID"),
+        )
+
+
+class ClientIdAdminMixin:
+    """
+    Shows client_id with a button that generates a ULID, read only once the record exists
+    """
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "client_id":
+            kwargs["widget"] = ClientIdWidget
+        return super().formfield_for_dbfield(db_field, request, **kwargs)  # type: ignore[reportAttributeAccessIssue]
+
+    def get_readonly_fields(self, request: HttpRequest, obj=None) -> list[str]:
+        readonly_fields = list(super().get_readonly_fields(request, obj))  # type: ignore[reportAttributeAccessIssue]
+        if obj is None:
+            return readonly_fields
+        # Clients match their records by client id, so it stays fixed once the record exists
+        return [*readonly_fields, "client_id"]
+
+
+class ReadOnlyAdminMixin:
+    """
+    View permission only: nobody, superusers included, can add, change or delete
+    """
+
+    def has_add_permission(self, *_, **__):
+        return False
+
+    def has_change_permission(self, *_, **__):
+        return False
+
+    def has_delete_permission(self, *_, **__):
+        return False
 
 
 class PreventDeleteAdminMixin:
@@ -98,17 +269,15 @@ class UserResourceTabularInline(admin.TabularInline):
 
 
 # -- Common Models
-@admin.action(description="Sync with google calendar")
+@admin.action(description="Sync with google calendar", permissions=["change"])
 def sync_with_google_calendar(modeladmin, request, queryset):
-    to_process_qs = queryset.exclude(
-        google_calendar_sync_status=Event.GoogleCalendarSyncStatus.SUCCESS,
-    )
-    for event in to_process_qs.iterator():
-        sync_event_with_google_calendar(event)
+    to_process_qs = queryset.exclude(google_calendar_sync_status=Event.GoogleCalendarSyncStatus.SUCCESS)
+    pks = list(to_process_qs.values_list("pk", flat=True))
+    transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Event, pks))
 
 
 @admin.register(Event)
-class EventAdmin(VersionAdmin, UserResourceAdmin):
+class EventAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
     list_display = ("name", "type", "start_date", "end_date")
     list_filter = ("type", "google_calendar_sync_status")
@@ -145,4 +314,4 @@ class EventAdmin(VersionAdmin, UserResourceAdmin):
         obj.google_calendar_sync_status = Event.GoogleCalendarSyncStatus.PENDING
         super().save_model(request, obj, form, change)
         # FIXME(thenav56): Make this async with celery
-        sync_event_with_google_calendar(obj)
+        transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Event, [obj.pk]))

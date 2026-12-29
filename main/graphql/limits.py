@@ -17,10 +17,15 @@ from graphql import (
     FragmentDefinitionNode,
     FragmentSpreadNode,
     GraphQLError,
+    GraphQLInterfaceType,
+    GraphQLNamedType,
+    GraphQLObjectType,
+    GraphQLSchema,
     GraphQLSyntaxError,
     InlineFragmentNode,
     OperationDefinitionNode,
     SelectionSetNode,
+    get_named_type,
     get_operation_ast,
     parse,
 )
@@ -36,14 +41,34 @@ MAX_INTROSPECTION_DEPTH = 16
 # `MaxIntrospectionDepthRule`). These lists branch, so each extra level multiplies the response size.
 MAX_INTROSPECTION_LISTS = 2
 
+# Fields whose single execution can read thousands of rows or aggregate over every user: (parent type, field).
+# Each can run at most once per operation, so the page and date range limits of the field bound the operation.
+HEAVY_FIELDS = frozenset(
+    {
+        ("PrivateQuery", "timeEntries"),  # Every user's entries, up to 1000 per page
+        ("PrivateQuery", "timeEntryAggregates"),  # Sums over every user's entries, up to 5000 rows per page
+        ("PrivateQuery", "userAvailabilities"),  # Every user's leave days over up to 366 days, unpaginated
+        ("PrivateQuery", "changeBatchItems"),  # Every user's change batch items, with their before / after data
+        ("DailyStandUpType", "occupancy"),  # Hours of every user per day over up to 37 days
+    },
+)
+
 INTROSPECTION_ROOTS = frozenset({"__schema", "__type"})
 INTROSPECTION_LISTS = frozenset({"fields", "interfaces", "possibleTypes", "inputFields"})
 
 LIMIT_EXCEEDED = "limit_exceeded"
+INVALID_ARGUMENT = "invalid_argument"
 
 
 def limit_error(message: str, limit: str, nodes=None) -> GraphQLError:
     return GraphQLError(message, nodes, extensions={"code": LIMIT_EXCEEDED, "limit": limit})
+
+
+def invalid_argument_error(message: str, argument: str) -> GraphQLError:
+    """
+    A field argument out of its valid range. `message` must not quote the submitted value: it is logged
+    """
+    return GraphQLError(message, extensions={"code": INVALID_ARGUMENT, "argument": argument})
 
 
 class SelectionStats(typing.NamedTuple):
@@ -166,14 +191,125 @@ class DocumentLimitsValidator(ValidationRule):
                 self.report_error(limit_error("Maximum introspection depth exceeded", "introspection_depth", operation))
 
 
+# Response paths (response keys from the measured selection set) of each HEAVY_FIELDS field in a selection
+type HeavyFieldPaths = dict[tuple[str, str], frozenset[tuple[str, ...]]]
+
+
+def merge_heavy_field_paths(items: typing.Iterable[HeavyFieldPaths]) -> HeavyFieldPaths:
+    merged: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    for paths in items:
+        for field, field_paths in paths.items():
+            merged.setdefault(field, set()).update(field_paths)
+    # Two paths are enough to reject an operation, so at most two are kept per field. This keeps every result
+    # small and the measure linear in the document size.
+    return {field: frozenset(sorted(field_paths)[:2]) for field, field_paths in merged.items()}
+
+
+class DocumentHeavyFields:
+    """
+    Response paths of the HEAVY_FIELDS fields in each operation of a document, with every fragment expanded.
+
+    A field is identified by its parent type and name, so a field of the same name on another type is not counted.
+    Fields are counted by execution: GraphQL merges selections with the same response path (same response keys
+    from the root; validation requires the same arguments for them) into one execution, so they count once, while
+    aliases, and repeated parents under different response keys, each count. Fields skipped with `@skip` /
+    `@include` count too. The parent types of HEAVY_FIELDS are reachable only through non-list fields, so each
+    response path runs once.
+
+    Each fragment is measured once and reused for every spread. Unknown fields and types, and unknown and cyclic
+    fragment spreads, count as empty; graphql-core's own validation rules reject such documents.
+    """
+
+    def __init__(self, schema: GraphQLSchema, fragments: dict[str, FragmentDefinitionNode]) -> None:
+        self.schema = schema
+        self.fragments = fragments
+        self.fragment_paths: dict[str, HeavyFieldPaths] = {}
+        self.in_progress: set[str] = set()
+
+    def of_operation(self, operation: OperationDefinitionNode) -> HeavyFieldPaths:
+        return self.of_selection_set(operation.selection_set, self.schema.get_root_type(operation.operation))
+
+    def of_fragment(self, name: str) -> HeavyFieldPaths:
+        if name in self.fragment_paths:
+            return self.fragment_paths[name]
+        fragment = self.fragments.get(name)
+        if fragment is None or name in self.in_progress:
+            return {}
+        self.in_progress.add(name)
+        paths = self.of_selection_set(fragment.selection_set, self.schema.get_type(fragment.type_condition.name.value))
+        self.in_progress.discard(name)
+        self.fragment_paths[name] = paths
+        return paths
+
+    def of_field(self, field: FieldNode, parent: GraphQLNamedType) -> HeavyFieldPaths:
+        if not isinstance(parent, GraphQLObjectType | GraphQLInterfaceType):
+            return {}
+        name = field.name.value
+        definition = parent.fields.get(name)
+        if definition is None:
+            return {}
+        key = field.alias.value if field.alias else name
+        child = self.of_selection_set(field.selection_set, get_named_type(definition.type))
+        paths = {heavy: frozenset((key, *path) for path in heavy_paths) for heavy, heavy_paths in child.items()}
+        if (parent.name, name) in HEAVY_FIELDS:
+            paths = merge_heavy_field_paths([paths, {(parent.name, name): frozenset({(key,)})}])
+        return paths
+
+    def of_selection_set(self, selection_set: SelectionSetNode | None, parent: GraphQLNamedType | None) -> HeavyFieldPaths:
+        if selection_set is None or parent is None:
+            return {}
+        paths = []
+        for selection in selection_set.selections:
+            if isinstance(selection, FieldNode):
+                paths.append(self.of_field(selection, parent))
+            elif isinstance(selection, InlineFragmentNode):
+                condition = selection.type_condition
+                paths.append(
+                    self.of_selection_set(
+                        selection.selection_set,
+                        self.schema.get_type(condition.name.value) if condition else parent,
+                    ),
+                )
+            elif isinstance(selection, FragmentSpreadNode):
+                paths.append(self.of_fragment(selection.name.value))
+        return merge_heavy_field_paths(paths)
+
+
+class HeavyFieldsValidator(ValidationRule):
+    def __init__(self, validation_context: ValidationContext) -> None:
+        super().__init__(validation_context)
+        definitions = validation_context.document.definitions
+        heavy_fields = DocumentHeavyFields(
+            validation_context.schema,
+            {
+                definition.name.value: definition
+                for definition in definitions
+                if isinstance(definition, FragmentDefinitionNode)
+            },
+        )
+        for operation in definitions:
+            if not isinstance(operation, OperationDefinitionNode):
+                continue
+            for (_, name), paths in sorted(heavy_fields.of_operation(operation).items()):
+                if len(paths) > 1:
+                    self.report_error(
+                        limit_error(
+                            f"'{name}' is selected more than once. Allowed: once per operation",
+                            "heavy_fields",
+                            operation,
+                        ),
+                    )
+
+
 class DocumentLimits(AddValidationRules):
     """
     Rejects operations deeper than MAX_QUERY_DEPTH, with more than MAX_ALIASES aliased fields (fragment spreads
-    expanded), or with introspection selections beyond MAX_INTROSPECTION_DEPTH / MAX_INTROSPECTION_LISTS.
+    expanded), with introspection selections beyond MAX_INTROSPECTION_DEPTH / MAX_INTROSPECTION_LISTS, or that
+    select a HEAVY_FIELDS field more than once.
     """
 
     def __init__(self, *, execution_context=None) -> None:
-        super().__init__([DocumentLimitsValidator])
+        super().__init__([DocumentLimitsValidator, HeavyFieldsValidator])
 
 
 class MaxTokensLimiter(SchemaExtension):

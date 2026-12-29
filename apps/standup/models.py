@@ -5,8 +5,10 @@ from django.db import models
 from django.db.models.functions import Now
 from django.utils.translation import gettext_lazy as _
 
-from apps.common.models import UserResource
+from apps.common.models import UserResource, client_id_field, client_id_not_blank_constraint
 from apps.user.models import User
+
+MANAGE_QUOTES_PERM = "standup.manage_quotes"
 
 
 class Quote(UserResource):
@@ -17,6 +19,13 @@ class Quote(UserResource):
         default=True,
         help_text=_("Exclude from automatic selection. If false, it must be manually assigned to the DailyUserStandup."),
     )
+    client_id = client_id_field()
+
+    class Meta(UserResource.Meta):
+        constraints = [client_id_not_blank_constraint("standup", "quote")]
+        permissions = [
+            ("manage_quotes", _("Can plan and apply bulk quote changes through the API")),
+        ]
 
     @classmethod
     def get_random(cls, track_last_viewed=False) -> typing.Self | None:

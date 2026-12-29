@@ -1,15 +1,17 @@
+import functools
 import typing
 
 from admin_auto_filters.filters import AutocompleteFilterFactory
 from django.contrib import admin, messages
+from django.db import transaction
 from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
-from apps.common.admin import UserResourceAdmin, VersionAdmin
+from apps.common.admin import ClientIdAdminMixin, UserResourceAdmin, VersionAdmin
+from apps.common.tasks import sync_rows_with_google_calendar
 
 from .models import Client, Contractor, Deadline, Project
-from .tasks import sync_deadline_with_google_calendar
 
 
 @admin.register(Client)
@@ -24,17 +26,15 @@ class ContractorAdmin(VersionAdmin, UserResourceAdmin):
     list_display = ("name",)
 
 
-@admin.action(description="Sync with google calendar")
+@admin.action(description="Sync with google calendar", permissions=["change"])
 def sync_with_google_calendar(modeladmin, request, queryset):
-    to_process_qs = queryset.exclude(
-        google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.SUCCESS,
-    )
-    for event in to_process_qs.iterator():
-        sync_deadline_with_google_calendar(event)
+    to_process_qs = queryset.exclude(google_calendar_sync_status=Deadline.GoogleCalendarSyncStatus.SUCCESS)
+    pks = list(to_process_qs.values_list("pk", flat=True))
+    transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Deadline, pks))
 
 
 @admin.register(Deadline)
-class DeadlineAdmin(VersionAdmin, UserResourceAdmin):
+class DeadlineAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
 
     list_display = ("name", "start_date", "end_date")
@@ -79,7 +79,7 @@ class DeadlineAdmin(VersionAdmin, UserResourceAdmin):
         super().save_model(request, obj, form, change)
 
         # FIXME(thenav56): Make this async with celery
-        sync_deadline_with_google_calendar(obj)
+        transaction.on_commit(functools.partial(sync_rows_with_google_calendar, Deadline, [obj.pk]))
 
         if obj.start_date > timezone.now().date():
             messages.warning(

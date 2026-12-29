@@ -1,7 +1,9 @@
 import datetime
+import typing
 from unittest import mock
 
 import pytest
+from django.test import override_settings
 from django.utils import timezone
 from strawberry.django.views import AsyncGraphQLView
 
@@ -10,6 +12,9 @@ from apps.api_token.models import ApiToken
 from apps.api_token.scopes import ApiTokenScope
 from apps.user.factories import UserFactory
 from main.tests import TestCase
+from utils.network import parse_networks
+
+TRUSTED_PROXY_NETWORKS = parse_networks(["198.51.100.0/24", "192.0.2.10"], "TRUSTED_PROXY_NETWORKS")
 
 
 class TestBearerAuth(TestCase):
@@ -133,18 +138,37 @@ class TestBearerAuth(TestCase):
             self._post(token.secret)  # No operationName in the body, the query is named "Me"
         assert logs.records[0].context["operation_name"] == "Me"  # type: ignore[reportAttributeAccessIssue]
 
-    def test_audit_log_ip_uses_rightmost_forwarded_for(self):
-        token = ApiTokenFactory.create()
+    def _post_forwarded(self, secret: str, remote_addr: str, forwarded_for: str) -> dict:
         with self.assertLogs("apps.api_token.auth", level="INFO") as logs:
             self.client.post(
                 "/graphql/",
                 data={"query": self.ME},
                 content_type="application/json",
-                REMOTE_ADDR="10.42.0.1",
-                HTTP_X_FORWARDED_FOR="1.2.3.4, 203.0.113.9",
-                HTTP_AUTHORIZATION=f"Bearer {token.secret}",
+                REMOTE_ADDR=remote_addr,
+                HTTP_X_FORWARDED_FOR=forwarded_for,
+                HTTP_AUTHORIZATION=f"Bearer {secret}",
             )
-        assert logs.records[0].context["ip"] == "203.0.113.9"  # type: ignore[reportAttributeAccessIssue]
+        return logs.records[0].context  # type: ignore[reportAttributeAccessIssue]
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=TRUSTED_PROXY_NETWORKS)
+    def test_audit_log_ip_is_resolved_client_ip(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "203.0.113.66, 203.0.113.9, 192.0.2.10")
+        assert context["ip"] == "203.0.113.9"
+        assert "remote_addr" not in context
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=TRUSTED_PROXY_NETWORKS)
+    def test_audit_log_unresolved_ip_keeps_remote_addr(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "unknown, 192.0.2.10")
+        assert context["ip"] is None
+        assert context["remote_addr"] == "198.51.100.20"
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=())
+    def test_audit_log_ip_untrusted_peer_ignores_forwarded_for(self):
+        token = ApiTokenFactory.create()
+        context = self._post_forwarded(token.secret, "198.51.100.20", "203.0.113.9")
+        assert context["ip"] == "198.51.100.20"
 
     def test_bearer_scheme_parsing(self):
         token = ApiTokenFactory.create()
@@ -339,7 +363,7 @@ class TestAuditLog(TestCase):
         Error messages can quote the query or variable values; no log line may contain them.
         """
         sentinel = "s3cr3tSENTINELvalue"
-        token = ApiTokenFactory.create(scopes=[ApiTokenScope.TIME_ENTRY_READ.value])
+        token = ApiTokenFactory.create(scopes=[ApiTokenScope.MY_TIME_ENTRY_READ.value])
         for data, error in [
             ({"query": "query { private { myTimeEntries(date: " + f'"{sentinel}"' + ") { id } } }"}, "validation_error"),
             (
@@ -405,3 +429,124 @@ class TestAuditLog(TestCase):
         assert context["status"] == 400
         assert context["operation_name"] is None
         assert context["token_id"] == token.pk
+
+
+OFFICE_NETWORKS = parse_networks(["192.0.2.0/25"], "API_TOKEN_OFFICE_NETWORKS")
+OFFICE_CLIENT = "192.0.2.50"
+PUBLIC_CLIENT = "203.0.113.9"
+EDGE_PROXY = "192.0.2.10"  # Inside the office network
+INGRESS_POD = "198.51.100.20"
+
+
+@override_settings(API_TOKEN_OFFICE_NETWORKS=OFFICE_NETWORKS, TRUSTED_PROXY_NETWORKS=TRUSTED_PROXY_NETWORKS)
+class TestNetworkRestriction(TestCase):
+    LOGGER = "apps.api_token.auth"
+
+    def _post(self, secret: str, remote_addr: str = INGRESS_POD, forwarded_for: str | None = None):
+        headers: dict[str, typing.Any] = {} if forwarded_for is None else {"HTTP_X_FORWARDED_FOR": forwarded_for}
+        return self.client.post(
+            "/graphql/",
+            data={"query": TestBearerAuth.ME},
+            content_type="application/json",
+            REMOTE_ADDR=remote_addr,
+            HTTP_AUTHORIZATION=f"Bearer {secret}",
+            **headers,
+        )
+
+    def _via_proxies(self, secret: str, client: str):
+        return self._post(secret, INGRESS_POD, f"{client}, {EDGE_PROXY}")
+
+    def _assert_403(self, response):
+        assert response.status_code == 403, response.content
+        assert response.json() == {
+            "errors": [
+                {"message": "API token can't be used from this network", "extensions": {"code": "network_not_allowed"}},
+            ],
+        }
+        assert "WWW-Authenticate" not in response
+        assert response["Cache-Control"] == "private, no-store"
+
+    def _office_token(self, **kwargs):
+        return ApiTokenFactory.create(allowed_networks=["office"], **kwargs)
+
+    def test_office_token_from_office(self):
+        token = self._office_token()
+        response = self._via_proxies(token.secret, OFFICE_CLIENT)
+        assert response.status_code == 200, response.content
+        assert response.json()["data"]["public"]["me"]["id"] == self.gID(token.user_id)
+
+    def test_office_token_from_public_ip(self):
+        token = self._office_token()
+        with self.assertLogs(self.LOGGER, level="INFO") as logs:
+            response = self._via_proxies(token.secret, PUBLIC_CLIENT)
+        self._assert_403(response)
+        assert len(logs.records) == 1
+        assert logs.records[0].context == {  # type: ignore[reportAttributeAccessIssue]
+            "token_id": token.pk,
+            "user_id": token.user_id,
+            "token_prefix": token.prefix,
+            "ip": PUBLIC_CLIENT,
+            "status": 403,
+            "result": "forbidden",
+            "code": "network_not_allowed",
+        }
+        assert token.secret not in logs.output[0]
+
+    def test_any_network_token_from_public_ip(self):
+        token = ApiTokenFactory.create(allowed_networks=[])
+        assert self._via_proxies(token.secret, PUBLIC_CLIENT).status_code == 200
+
+    @override_settings(TRUSTED_PROXY_NETWORKS=())
+    def test_without_trusted_proxies_office_token_is_denied(self):
+        token = self._office_token()
+        # The peer is inside the office network, but without trusted proxies it can't be told apart from a proxy
+        self._assert_403(self._post(token.secret, OFFICE_CLIENT))
+        self._assert_403(self._post(token.secret, OFFICE_CLIENT, OFFICE_CLIENT))
+
+    def test_trusted_proxy_is_not_the_office(self):
+        token = self._office_token()
+        # The edge proxy itself (inside the office network) calls the app: no client IP
+        self._assert_403(self._post(token.secret, EDGE_PROXY))
+        # Only trusted hops in X-Forwarded-For
+        self._assert_403(self._post(token.secret, INGRESS_POD, EDGE_PROXY))
+
+    def test_spoofed_forwarded_for_is_ignored(self):
+        token = self._office_token()
+        # The client prepends an office IP; the entry added by the edge proxy is the public client
+        response = self._post(token.secret, INGRESS_POD, f"{OFFICE_CLIENT}, {PUBLIC_CLIENT}, {EDGE_PROXY}")
+        self._assert_403(response)
+
+    def test_unresolved_client_ip_is_denied(self):
+        token = self._office_token()
+        self._assert_403(self._post(token.secret, INGRESS_POD, f"unknown, {EDGE_PROXY}"))
+        self._assert_403(self._post(token.secret, INGRESS_POD))
+
+    @override_settings(API_TOKEN_OFFICE_NETWORKS=())
+    def test_empty_office_setting_denies_office_tokens(self):
+        token = self._office_token()
+        self._assert_403(self._via_proxies(token.secret, OFFICE_CLIENT))
+        any_network = ApiTokenFactory.create(allowed_networks=[])
+        assert self._via_proxies(any_network.secret, OFFICE_CLIENT).status_code == 200
+
+    def test_token_errors_come_before_network_check(self):
+        revoked = self._office_token(revoked_at=timezone.now())
+        expired = self._office_token(expires_at=timezone.now() - datetime.timedelta(seconds=1))
+        inactive = self._office_token(user=UserFactory.create(is_active=False))
+        for token, code in [(revoked, "token_revoked"), (expired, "token_expired"), (inactive, "user_inactive")]:
+            with self.assertLogs(self.LOGGER, level="INFO") as logs:
+                response = self._via_proxies(token.secret, PUBLIC_CLIENT)
+            assert response.status_code == 401, code
+            assert response.json()["errors"][0]["extensions"]["code"] == code
+            assert response["WWW-Authenticate"].startswith("Bearer")
+            context = logs.records[0].context  # type: ignore[reportAttributeAccessIssue]
+            assert (context["status"], context["result"], context["code"]) == (401, "unauthorized", code)
+
+    def test_last_used_at_not_updated_on_403(self):
+        token = self._office_token()
+        self._assert_403(self._via_proxies(token.secret, PUBLIC_CLIENT))
+        token.refresh_from_db()
+        assert token.last_used_at is None
+
+        assert self._via_proxies(token.secret, OFFICE_CLIENT).status_code == 200
+        token.refresh_from_db()
+        assert token.last_used_at is not None

@@ -32,3 +32,17 @@ class JournalType:
     @strawberry_django.field
     async def user(self, root: Journal, info: Info) -> UserType:
         return await info.context.dl.user.load_user.load(root.user_id)
+
+
+@type_scope(ApiTokenScope.LEAVE_READ)
+@strawberry_django.type(Journal, description="Leave and work from home of a user on a day")
+class UserAvailabilityType:
+    user_id: strawberry.ID
+    date: strawberry.auto
+
+    leave_type = enum_field(Journal.leave_type)
+    wfh_type = enum_field(Journal.wfh_type)
+
+    @strawberry_django.field
+    async def user(self, root: Journal, info: Info) -> UserType:
+        return await info.context.dl.user.load_user.load(root.user_id)

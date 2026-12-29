@@ -10,7 +10,7 @@ from strawberry.schema.exceptions import InvalidOperationTypeError
 from strawberry.utils.logging import StrawberryLogger
 
 from apps.api_token.scopes import is_scope_denial
-from main.graphql.limits import INVALID_OPERATION, LIMIT_EXCEEDED
+from main.graphql.limits import INVALID_ARGUMENT, INVALID_OPERATION, LIMIT_EXCEEDED
 from main.logging import log_extra
 from utils.strawberry.mutations import _CustomErrorType
 
@@ -39,6 +39,10 @@ def is_unexpected_error(error: GraphQLError) -> bool:
         return False
     return not isinstance(error.original_error, INTENDED_EXCEPTIONS)
 
+
+# Codes of the field errors raised for arguments out of their limits or valid range. Their messages hold no
+# submitted values
+ARGUMENT_ERROR_CODES = frozenset({LIMIT_EXCEEDED, INVALID_ARGUMENT})
 
 # Exceptions strawberry handles itself (HTTP 400) when raised inside the operation
 REQUEST_EXCEPTIONS: tuple[type[Exception], ...] = (MissingQueryError, InvalidOperationTypeError)
@@ -77,6 +81,8 @@ def log_errors(errors: list[GraphQLError], execution_context: "ExecutionContext 
     - Scope denials are expected for API tokens: INFO, no traceback.
     - Errors without a path (syntax, validation, limit and variable errors) are client errors: INFO with their
       category, no traceback and no message (it can quote submitted values). Limit errors keep their message.
+    - Field errors of arguments out of their limits or valid range (`ARGUMENT_ERROR_CODES`) are client errors too:
+      INFO with their message and path, no traceback.
     - Every other error (raised while resolving a field) is logged at ERROR with the original exception as
       `exc_info`, so Sentry gets it. The log has the message, path, operation name and exception type, never the
       query source excerpt that `str(error)` adds (it can hold literals of other arguments).
@@ -94,6 +100,12 @@ def log_errors(errors: list[GraphQLError], execution_context: "ExecutionContext 
                 "GraphQL request rejected: %s",
                 error.message if category == RequestErrorCategory.LIMIT_EXCEEDED else category,
                 extra=log_extra({"category": category}),
+            )
+        elif (error.extensions or {}).get("code") in ARGUMENT_ERROR_CODES:
+            StrawberryLogger.logger.info(
+                "GraphQL argument rejected: %s",
+                error.message,
+                extra=log_extra({"path": error.path, "code": (error.extensions or {}).get("code")}),
             )
         else:
             original_error = error.original_error

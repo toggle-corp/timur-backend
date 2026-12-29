@@ -1,26 +1,41 @@
 import typing
 
+import reversion
 from admin_auto_filters.filters import AutocompleteFilterFactory
+from django import forms
 from django.contrib import admin, messages
-from django.db import models
+from django.db import models, transaction
 from django.http import HttpRequest
 from django.utils.translation import ngettext
-from djangoql.admin import DjangoQLSearchMixin
 from rangefilter.filters import DateRangeQuickSelectListFilterBuilder
 
-from apps.common.admin import UserResourceAdmin, UserResourceTabularInline, VersionAdmin
+from apps.common.admin import (
+    ClientIdAdminMixin,
+    DjangoQLSearchMixin,
+    ReadOnlyAdminMixin,
+    UserResourceAdmin,
+    UserResourceTabularInline,
+    VersionAdmin,
+)
+from utils.ulid import validate_ulid
 
-from .models import Contract, Task, TimeEntry
+from .change_batches import managed_kinds
+from .models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 
 class ContractTaskInline(UserResourceTabularInline):
     model = Task
     ordering = ("pk",)
     can_delete = False
+    # New tasks get a generated client id
+    readonly_fields = ("client_id",)
 
 
 @admin.register(Contract)
-class ContractAdmin(VersionAdmin, UserResourceAdmin):
+class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = (
         "project__name",
         "name",
@@ -44,7 +59,7 @@ class ContractAdmin(VersionAdmin, UserResourceAdmin):
 
 
 @admin.register(Task)
-class TaskAdmin(VersionAdmin, UserResourceAdmin):
+class TaskAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     search_fields = ("name",)
     list_filter = (
         AutocompleteFilterFactory("Project", "contract__project"),
@@ -69,9 +84,24 @@ class TaskAdmin(VersionAdmin, UserResourceAdmin):
 
 
 # Time Entry ----------------------------------------------------
-@admin.action(description="Mark time entries as non-billable")
+def set_billable(request, queryset, is_billable: bool) -> int:
+    """
+    Save each changed entry inside one revision, so the change shows in the entry's history
+    """
+    updated = 0
+    with transaction.atomic(), reversion.create_revision():
+        reversion.set_user(request.user)
+        reversion.set_comment("Marked as billable" if is_billable else "Marked as non-billable")
+        for time_entry in queryset.exclude(is_billable=is_billable):
+            time_entry.is_billable = is_billable
+            time_entry.save(update_fields=("is_billable",))
+            updated += 1
+    return updated
+
+
+@admin.action(description="Mark time entries as non-billable", permissions=["change"])
 def flag_as_non_billable(modeladmin, request, queryset):
-    updated = queryset.update(is_billable=False)
+    updated = set_billable(request, queryset, False)
     modeladmin.message_user(
         request,
         ngettext(
@@ -84,9 +114,9 @@ def flag_as_non_billable(modeladmin, request, queryset):
     )
 
 
-@admin.action(description="Mark time entries as billable")
+@admin.action(description="Mark time entries as billable", permissions=["change"])
 def flag_as_billable(modeladmin, request, queryset):
-    updated = queryset.update(is_billable=True)
+    updated = set_billable(request, queryset, True)
     modeladmin.message_user(
         request,
         ngettext(
@@ -99,8 +129,30 @@ def flag_as_billable(modeladmin, request, queryset):
     )
 
 
+class TimeEntryAdminForm(forms.ModelForm):
+    def clean_client_id(self) -> str:
+        # Existing entries may hold client ids that aren't ULIDs, so the model field doesn't validate them
+        client_id = self.cleaned_data["client_id"]
+        validate_ulid(client_id)
+        return client_id
+
+
 @admin.register(TimeEntry)
-class TimeEntryAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
+class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
+    form = TimeEntryAdminForm
+    fields = (
+        "user",
+        "task",
+        "date",
+        "type",
+        "status",
+        "client_id",
+        "start_time",
+        "description",
+        "duration",
+        "duration_adjustment",
+        "is_billable",
+    )
     list_filter = (
         ("date", DateRangeQuickSelectListFilterBuilder()),
         "type",
@@ -156,3 +208,82 @@ class TimeEntryAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
         if text is None or len(text) < 100:
             return text
         return text[:100] + "..."
+
+
+# Change Batch --------------------------------------------------
+class ManagedKindsAdminMixin:
+    """
+    Rows of the kinds the user can manage, as in the GraphQL audit queries. Superusers see every kind
+    """
+
+    def get_queryset(self, request: HttpRequest):
+        queryset = super().get_queryset(request)  # type: ignore[reportAttributeAccessIssue]
+        if getattr(request.user, "is_superuser", False):
+            return queryset
+        return queryset.filter(kind__in=managed_kinds(typing.cast("User", request.user)))
+
+
+class ChangeBatchItemInline(ManagedKindsAdminMixin, ReadOnlyAdminMixin, admin.TabularInline):
+    model = ChangeBatchItem
+    fields = ("index", "kind", "action", "target_id", "user", "before", "after", "caused_by_item")
+    readonly_fields = fields
+    ordering = ("index",)
+    extra = 0
+
+
+@admin.register(ChangeBatch)
+class ChangeBatchAdmin(ManagedKindsAdminMixin, ReadOnlyAdminMixin, admin.ModelAdmin):
+    list_display = (
+        "id",
+        "kind",
+        "actor",
+        "get_state",
+        "auth_method",
+        "api_token_name",
+        "client_label",
+        "get_item_count",
+        "created_at",
+        "applied_at",
+    )
+    list_filter = (
+        ("created_at", DateRangeQuickSelectListFilterBuilder()),
+        AutocompleteFilterFactory("Actor", "actor"),
+        AutocompleteFilterFactory("Affected user", "items__user"),
+        "kind",
+        "state",
+        "auth_method",
+    )
+    fields = (
+        "kind",
+        "actor",
+        "auth_method",
+        "api_token",
+        "api_token_name",
+        "ip_address",
+        "reason",
+        "client_label",
+        "state",
+        "failure",
+        "created_at",
+        "applied_at",
+        "applied_auth_method",
+        "applied_api_token",
+        "applied_api_token_name",
+        "applied_ip",
+    )
+    readonly_fields = fields
+    inlines = (ChangeBatchItemInline,)
+
+    @typing.override
+    def get_queryset(self, request: HttpRequest) -> models.QuerySet[ChangeBatch]:
+        return (
+            super().get_queryset(request).select_related("actor").annotate(item_count=models.Count("items", distinct=True))
+        )
+
+    @admin.display(description="State", ordering="state")
+    def get_state(self, obj: ChangeBatch):
+        return obj.get_state().label
+
+    @admin.display(description="Items", ordering="item_count")
+    def get_item_count(self, obj):
+        return obj.item_count

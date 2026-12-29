@@ -1,6 +1,8 @@
 import strawberry
 import strawberry_django
 
+from utils.strawberry.filters import PkFilterInput
+
 from .models import Client, Contractor, Deadline, Project
 
 
@@ -19,8 +21,8 @@ class ContractorFilter:
 @strawberry_django.filters.filter(Project, lookups=True)
 class ProjectFilter:
     id: strawberry.auto
-    project_client: strawberry.auto
-    contractor: strawberry.auto
+    project_client: PkFilterInput | None
+    contractor: PkFilterInput | None
 
 
 @strawberry_django.filters.filter(Deadline, lookups=True)

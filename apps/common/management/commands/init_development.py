@@ -7,10 +7,12 @@ from sys import stdin
 
 from dacite import from_dict
 from django.conf import settings
+from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand
 
 from apps.project.models import Client, Contractor, Project
 from apps.track.models import Contract, Task
+from apps.user.groups import PROJECT_MANAGER, sync_groups
 from apps.user.models import User
 
 
@@ -103,20 +105,11 @@ class Command(BaseCommand):
             "modified_by": user,
         }
 
-    def create_user(self, email: str, is_admin: bool = False) -> User:
+    def create_user(self, email: str) -> User:
         insecure_password = "password123"  # XXX: Insecure password - Don't use this in production
         if user := User.objects.filter(email=email).first():
             return user
-        self.stdout.write(
-            self.style.SUCCESS(
-                f"Creating user with email: {email=} {insecure_password=} as {'Admin' if is_admin else 'Normal'} User",
-            ),
-        )
-        if is_admin:
-            return User.objects.create_superuser(
-                email=email,
-                password=insecure_password,
-            )
+        self.stdout.write(self.style.SUCCESS(f"Creating user with email: {email=} {insecure_password=}"))
         return User.objects.create_user(
             email=email,
             password=insecure_password,
@@ -183,16 +176,17 @@ class Command(BaseCommand):
         return task
 
     def run(self, import_data: ImportData):
+        sync_groups()
         self.stdout.write("---- Generating tasks")
-        pm_not_admin_users = set()
+        pm_users = set()
 
         for project_data in import_data.projects:
             pm_user = self.get_user(project_data.project_manager_email)
             if pm_user is None:
-                pm_user = self.create_user(project_data.project_manager_email, is_admin=True)
+                pm_user = self.create_user(project_data.project_manager_email)
 
             if not pm_user.is_superuser:
-                pm_not_admin_users.add(pm_user)
+                pm_users.add(pm_user)
 
             project = self.get_or_create_project(
                 pm_user,
@@ -217,10 +211,12 @@ class Command(BaseCommand):
 
         self.stdout.write("---- Generating Dev users")
         for email in import_data.user_emails:
-            self.create_user(email, is_admin=False)
+            self.create_user(email)
 
-        self.stdout.write("---- Grant missing admin access to new PM")
-        for user in pm_not_admin_users:
+        self.stdout.write(f"---- Add PMs to the {PROJECT_MANAGER} group as staff")
+        project_manager_group = Group.objects.get(name=PROJECT_MANAGER)
+        for user in pm_users:
             self.stdout.write(f"- {user.email}")
-            user.is_superuser = True
-            user.save(update_fields=("is_superuser",))
+            user.is_staff = True
+            user.save(update_fields=("is_staff",))
+            user.groups.add(project_manager_group)

@@ -5,10 +5,13 @@ from django.contrib import admin, messages
 from django.db import models
 from django.http import HttpRequest
 from django.utils import timezone
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
-from djangoql.admin import DjangoQLSearchMixin
+
+from apps.common.admin import AdminDjangoQLSchema, DjangoQLSearchMixin
 
 from .models import ApiToken
+from .networks import ApiTokenNetwork
 
 
 class StatusFilter(admin.SimpleListFilter):
@@ -32,6 +35,38 @@ class StatusFilter(admin.SimpleListFilter):
         return queryset
 
 
+class NetworkFilter(admin.SimpleListFilter):
+    title = _("Network")
+    parameter_name = "network"
+
+    OFFICE_ONLY = "office"
+    ANY = "any"
+
+    @typing.override
+    def lookups(self, request, model_admin):
+        return (
+            (self.OFFICE_ONLY, gettext("Office only")),
+            (self.ANY, gettext("Any network")),
+        )
+
+    @typing.override
+    def queryset(self, request, queryset):
+        value = self.value()
+        if value == self.OFFICE_ONLY:
+            return queryset.filter(allowed_networks__contains=[ApiTokenNetwork.OFFICE.value])
+        if value == self.ANY:
+            return queryset.filter(allowed_networks=[])
+        return queryset
+
+
+class ApiTokenDjangoQLSchema(AdminDjangoQLSchema):
+    """
+    Admin search schema that starts at API tokens. The token hash stays out
+    """
+
+    exclude = tuple(model for model in AdminDjangoQLSchema.exclude if model is not ApiToken)
+
+
 @admin.register(ApiToken)
 class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
     """
@@ -45,6 +80,7 @@ class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
         "user",
         "status",
         "scopes",
+        "allowed_networks",
         "created_at",
         "expires_at",
         "last_used_at",
@@ -52,6 +88,7 @@ class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
     )
     list_filter = (
         StatusFilter,
+        NetworkFilter,
         AutocompleteFilterFactory("User", "user"),
         "created_at",
         "expires_at",
@@ -62,6 +99,7 @@ class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
         "name",
         "prefix",
         "scopes",
+        "allowed_networks",
         "created_at",
         "expires_at",
         "last_used_at",
@@ -71,6 +109,7 @@ class ApiTokenAdmin(DjangoQLSearchMixin, admin.ModelAdmin):
     )
     readonly_fields = fields
     actions = ("revoke_tokens",)
+    djangoql_schema = ApiTokenDjangoQLSchema
     list_select_related = ("user",)
 
     @admin.display(description=_("Status"))

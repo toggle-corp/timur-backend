@@ -29,6 +29,21 @@ class TestApiTokenAdmin(TestCase):
             assert token.hash not in content
             assert token.secret not in content
 
+    def test_network_column_and_filter(self):
+        office = ApiTokenFactory.create(name="office-token", allowed_networks=["office"])
+        anywhere = ApiTokenFactory.create(name="anywhere-token", allowed_networks=[])
+        url = reverse("admin:api_token_apitoken_changelist")
+        response = self.client.get(url)
+        assert response.status_code == 200
+        assert "Allowed networks" in response.content.decode()
+        response = self.client.get(reverse("admin:api_token_apitoken_change", args=[office.pk]))
+        assert "Allowed networks" in response.content.decode()
+        for network, shown, hidden in [("office", office, anywhere), ("any", anywhere, office)]:
+            response = self.client.get(url, {"network": network})
+            assert response.status_code == 200
+            assert list(response.context["cl"].queryset) == [shown], network
+            assert hidden.name not in response.content.decode()
+
     def test_revoke_action(self):
         active = ApiTokenFactory.create()
         expired = ApiTokenFactory.create(expires_at=timezone.now() - datetime.timedelta(days=1))

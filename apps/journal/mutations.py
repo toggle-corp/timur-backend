@@ -27,5 +27,12 @@ class PrivateMutation:
         )
         context = {"journal_date": date}
         if instance := await queryset.afirst():
-            return await JournalMutation.handle_update_mutation(data, info, None, instance, extra_context=context)
+            return await JournalMutation.handle_update_mutation(
+                data,
+                info,
+                None,
+                queryset,
+                instance.pk,
+                extra_context=context,
+            )
         return await JournalMutation.handle_create_mutation(data, info, None, extra_context=context)

@@ -254,6 +254,20 @@ def generate_error_message(message: str = _CustomErrorType.DEFAULT_ERROR_MESSAGE
     return _CustomErrorType.generate_message(message)
 
 
+def instance_not_found_error(client_id: str | None) -> CustomErrorType:
+    return CustomErrorType(
+        dict(
+            _CustomErrorType(
+                client_id=client_id,
+                field="nonFieldErrors",
+                messages="Could not update because instance not found",
+                object_errors=None,
+                array_errors=None,
+            ),
+        ),
+    )
+
+
 class ModelMutation:
     InputType: type
     PartialInputType: type
@@ -315,6 +329,40 @@ class ModelMutation:
 
     @staticmethod
     @sync_to_async
+    def handle_update(
+        serializer_class,
+        data: dict,
+        info,
+        extra_context: dict | None,
+        base_queryset: models.QuerySet,
+        lookup: dict,
+    ) -> tuple[CustomErrorType | None, models.Model | None]:
+        """
+        Locks the row of `base_queryset` that matches `lookup`, then validates and saves `data` on it in the same
+        transaction. A concurrent writer that holds the row (e.g. a change batch apply) finishes first, so the update
+        applies on top of its changes, and a row it deleted is not found instead of being inserted again
+        """
+        with transaction.atomic():
+            instance = base_queryset.select_for_update(of=("self",)).filter(**lookup).first()
+            if instance is None:
+                return instance_not_found_error(data.get("client_id")), None
+            serializer = serializer_class(
+                instance=instance,
+                data=data,
+                partial=True,
+                context=get_serializer_context(info, extra_context=extra_context),
+            )
+            if errors := mutation_is_not_valid(serializer):
+                return errors, None
+            try:
+                with transaction.atomic():
+                    return None, serializer.save()
+            except Exception:
+                logger.error("Failed to handle mutation", exc_info=True)
+                return _CustomErrorType.generate_message(), None
+
+    @staticmethod
+    @sync_to_async
     def handle_delete(instance: models.Model) -> tuple[CustomErrorType | None, models.Model | None]:
         try:
             with transaction.atomic():
@@ -350,18 +398,21 @@ class ModelMutation:
         data,
         info: Info,
         permission,
-        instance: models.Model,
+        base_queryset: models.QuerySet,
+        pk: typing.Any,
         extra_context: dict | None = None,
     ) -> MutationResponseType:
         if errors := self.check_permissions(info, permission):
             return MutationResponseType(ok=False, errors=errors)
-        errors, saved_instance = await self.handle_mutation(
+        _data = process_input_data(data)
+        assert isinstance(_data, dict)
+        errors, saved_instance = await self.handle_update(
             self.serializer_class,
-            process_input_data(data),
+            _data,
             info,
             extra_context,
-            instance=instance,
-            partial=True,
+            base_queryset,
+            {"pk": pk},
         )
         if errors:
             return MutationResponseType(ok=False, errors=errors)
@@ -411,36 +462,25 @@ class ModelMutation:
             _data = process_input_data(data)
             assert isinstance(_data, dict)
             _id = _data.pop("id", None)
-            instance = None
             if _id:
                 # An id outside base_queryset (missing, deleted above, or not owned by the caller) is an error
-                instance = await base_queryset.filter(id=_id).afirst()
-                if not instance:
-                    errors.append(
-                        CustomErrorType(
-                            dict(
-                                _CustomErrorType(
-                                    client_id=_data.get("client_id"),
-                                    field="nonFieldErrors",
-                                    messages="Could not update because instance not found",
-                                    object_errors=None,
-                                    array_errors=None,
-                                ),
-                            ),
-                        ),
-                    )
-                    continue
-            partial = False
-            if instance:
-                partial = True
-            _errors, _saved_instance = await self.handle_mutation(
-                self.serializer_class,
-                _data,
-                info,
-                extra_context,
-                instance=instance,
-                partial=partial,
-            )
+                _errors, _saved_instance = await self.handle_update(
+                    self.serializer_class,
+                    _data,
+                    info,
+                    extra_context,
+                    base_queryset,
+                    {"id": _id},
+                )
+            else:
+                _errors, _saved_instance = await self.handle_mutation(
+                    self.serializer_class,
+                    _data,
+                    info,
+                    extra_context,
+                    instance=None,
+                    partial=False,
+                )
             if _errors:
                 errors.append(_errors)
             else:
@@ -506,30 +546,13 @@ class ModelMutation:
             _client_id = _data.get("client_id", None)
             assert _client_id is not None, "client_id should not be None when updating"
 
-            instance = await base_queryset.filter(client_id=_client_id).afirst()
-            if not instance:
-                errors.append(
-                    CustomErrorType(
-                        dict(
-                            _CustomErrorType(
-                                client_id=_client_id,
-                                field="nonFieldErrors",
-                                messages="Could not update because instance not found",
-                                object_errors=None,
-                                array_errors=None,
-                            ),
-                        ),
-                    ),
-                )
-                continue
-
-            _errors, _saved_instance = await self.handle_mutation(
+            _errors, _saved_instance = await self.handle_update(
                 self.serializer_class,
                 _data,
                 info,
                 extra_context,
-                instance=instance,
-                partial=True,
+                base_queryset,
+                {"client_id": _client_id},
             )
             if _errors:
                 errors.append(_errors)

@@ -1,11 +1,13 @@
+import threading
 import typing
 from datetime import datetime
 from enum import Enum
 
 from django.conf import settings
-from django.db import models
+from django.db import connection, models, transaction
+from django.test import Client, override_settings
 from django.test import TestCase as BaseTestCase
-from django.test import override_settings
+from django.test import TransactionTestCase as BaseTransactionTestCase
 
 TEST_CACHES = {
     "default": {
@@ -52,7 +54,7 @@ S3_TEST_STORAGES_CONFIGS = dict(
 )
 
 
-@override_settings(
+TEST_SETTINGS = dict(
     DEBUG=True,
     EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend",
     MEDIA_ROOT="rest-media-temp",
@@ -60,14 +62,17 @@ S3_TEST_STORAGES_CONFIGS = dict(
     CACHES=TEST_CACHES,
     CELERY_TASK_ALWAYS_EAGER=True,
 )
-class TestCase(BaseTestCase):
-    @typing.override
+
+
+class TestCaseMixin:
+    client: Client
+
     def setUp(self):
         from django.core.cache import cache
 
         # Clear all test cache
         cache.clear()
-        super().setUp()
+        super().setUp()  # type: ignore[reportAttributeAccessIssue]
 
     def force_login(self, user):
         self.client.force_login(user)
@@ -190,6 +195,49 @@ class TestCase(BaseTestCase):
             assert _left == _right
 
     def no_op(*args, **_): ...
+
+
+@override_settings(**TEST_SETTINGS)
+class TestCase(TestCaseMixin, BaseTestCase):
+    pass
+
+
+@override_settings(**TEST_SETTINGS)
+class TransactionTestCase(TestCaseMixin, BaseTransactionTestCase):
+    """
+    Each test commits its writes, so other threads and connections see them. The tables are emptied after each test
+    """
+
+    # Long enough for the request under test to read the row and reach its write while another thread holds the lock
+    LOCK_HOLD_SECONDS = 1.5
+
+    def hold_row_lock(self, instance: models.Model, change: typing.Callable[[typing.Any], typing.Any]):
+        """
+        In another thread and transaction: locks the row of `instance`, runs `change` on it and commits
+        `LOCK_HOLD_SECONDS` later. Returns once `change` ran; the test waits for the thread at cleanup
+        """
+        locked = threading.Event()
+        errors = []
+
+        def run():
+            try:
+                with transaction.atomic():
+                    row = type(instance)._base_manager.select_for_update().get(pk=instance.pk)
+                    change(row)
+                    locked.set()
+                    threading.Event().wait(self.LOCK_HOLD_SECONDS)
+            except Exception as e:
+                errors.append(e)
+                locked.set()
+            finally:
+                connection.close()
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.addCleanup(thread.join, 30)
+        assert locked.wait(timeout=30)
+        assert not errors, errors
+        return thread
 
 
 class FakeTest(TestCase):

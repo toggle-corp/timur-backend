@@ -1,14 +1,20 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
+from asgiref.sync import sync_to_async
 from django.db import models
 from django.utils import timezone
 
 from main.graphql.context import Info
 
-from .scopes import ScopeTag, field_scope
+from .enums import ApiTokenScopeEnum
+from .scopes import ApiTokenScope, ScopeTag, field_scope, get_usable_scopes
 from .types import ApiTokenType
+
+if typing.TYPE_CHECKING:
+    from apps.user.models import User
 
 HIDE_AFTER_DAYS = 30
 
@@ -33,3 +39,12 @@ class PrivateQuery:
             .order_by("-created_at", "-id")
         )
         return [token async for token in qs]
+
+    @strawberry_django.field(
+        description="Scopes that work for you. The others need a permission you don't have (see requiredPermission).",
+        metadata=field_scope(ScopeTag.SESSION_ONLY),
+    )
+    async def my_usable_api_token_scopes(self, info: Info) -> list[ApiTokenScopeEnum]:  # type: ignore[reportInvalidTypeForm]
+        user = typing.cast("User", info.context.request.user)
+        scopes: list[ApiTokenScope] = await sync_to_async(get_usable_scopes)(user)
+        return scopes  # type: ignore[reportReturnType]

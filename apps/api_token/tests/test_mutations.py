@@ -36,6 +36,7 @@ class TestCreateApiToken(TestCase):
                       name
                       prefix
                       scopes
+                      allowedNetworks
                       status
                       expiresAt
                       lastUsedAt
@@ -66,7 +67,7 @@ class TestCreateApiToken(TestCase):
             variables={
                 "data": {
                     "name": "My script",
-                    "scopes": ["TIME_ENTRY_READ", "PROJECT_READ"],
+                    "scopes": ["MY_TIME_ENTRY_READ", "PROJECT_READ"],
                     "expiresAt": utc_iso(expires_at),
                 },
             },
@@ -78,7 +79,7 @@ class TestCreateApiToken(TestCase):
         token = result["token"]
         assert token["name"] == "My script"
         assert token["prefix"] == result["secret"][len("tc_timur_") :][:8]
-        assert sorted(token["scopes"]) == ["PROJECT_READ", "TIME_ENTRY_READ"]
+        assert sorted(token["scopes"]) == ["MY_TIME_ENTRY_READ", "PROJECT_READ"]
         assert token["status"] == "ACTIVE"
         assert token["lastUsedAt"] is None
         assert token["revokedAt"] is None
@@ -90,7 +91,7 @@ class TestCreateApiToken(TestCase):
         variables = {
             "data": {
                 "name": "Token",
-                "scopes": ["TIME_ENTRY_READ"],
+                "scopes": ["MY_TIME_ENTRY_READ"],
                 "expiresAt": utc_iso(in_days(30)),
                 **data,
             },
@@ -158,12 +159,22 @@ class TestCreateApiToken(TestCase):
 
     def test_write_scope_adds_read_scope(self):
         self.force_login(self.user)
-        response = self._create(name="writer", scopes=["TIME_ENTRY_WRITE", "JOURNAL_WRITE", "EVENT_READ"])
+        response = self._create(name="writer", scopes=["MY_TIME_ENTRY_WRITE", "JOURNAL_WRITE", "EVENT_READ"])
         assert response["ok"] is True
         assert sorted(response["result"]["token"]["scopes"]) == [
             "EVENT_READ",
             "JOURNAL_READ",
             "JOURNAL_WRITE",
+            "MY_TIME_ENTRY_READ",
+            "MY_TIME_ENTRY_WRITE",
+        ]
+
+    def test_time_entry_write_adds_implied_scopes(self):
+        self.force_login(self.user)
+        response = self._create(name="manager", scopes=["TIME_ENTRY_WRITE"])
+        assert response["ok"] is True
+        assert sorted(response["result"]["token"]["scopes"]) == [
+            "MY_TIME_ENTRY_READ",
             "TIME_ENTRY_READ",
             "TIME_ENTRY_WRITE",
         ]
@@ -178,6 +189,43 @@ class TestCreateApiToken(TestCase):
         assert response["ok"] is True
         assert response["result"]["token"]["name"] == "y" * 100
 
+    def test_allowed_networks(self):
+        self.force_login(self.user)
+        for index, (allowed_networks, expected) in enumerate(
+            [
+                (None, ["office"]),
+                ([], []),
+                (["OFFICE"], ["office"]),
+                (["OFFICE", "OFFICE"], ["office"]),
+            ],
+        ):
+            data = {} if allowed_networks is None else {"allowedNetworks": allowed_networks}
+            response = self._create(name=f"networks {index}", **data)
+            assert response["ok"] is True, (allowed_networks, response)
+            assert response["result"]["token"]["allowedNetworks"] == [value.upper() for value in expected]
+            token = ApiToken.objects.get(pk=response["result"]["token"]["id"])
+            assert token.allowed_networks == expected
+
+        response = self._create(name="null networks", allowedNetworks=None)
+        assert response["ok"] is False
+        assert self._error_fields(response) == {"allowedNetworks"}
+
+    def test_allowed_networks_rejects_unknown_alias(self):
+        self.force_login(self.user)
+        content = self.query_check(
+            self.Mutation.CREATE,
+            assert_errors=True,
+            variables={
+                "data": {
+                    "name": "unknown network",
+                    "scopes": ["MY_TIME_ENTRY_READ"],
+                    "expiresAt": utc_iso(in_days(30)),
+                    "allowedNetworks": ["ANYWHERE"],
+                },
+            },
+        )
+        assert content["data"] is None
+
     def test_scopes_required(self):
         self.force_login(self.user)
         response = self._create(name="no scopes", scopes=[])
@@ -190,7 +238,7 @@ class TestCreateApiToken(TestCase):
             self.Mutation.CREATE,
             assert_errors=True,
             variables={
-                "data": {"name": "x", "scopes": ["TIME_ENTRY_READ"], "expiresAt": utc_iso(in_days(30))},
+                "data": {"name": "x", "scopes": ["MY_TIME_ENTRY_READ"], "expiresAt": utc_iso(in_days(30))},
             },
         )
         assert content["data"] is None
