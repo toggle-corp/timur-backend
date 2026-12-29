@@ -23,6 +23,7 @@ class TestTimeEntryRestore(BatchTestCase):
             created_at=self.created_at,
             duration_adjustment=-10,
             is_billable=False,
+            billed_contract=self.task.contract,
         )
         self.entry_to_delete.refresh_from_db()
 

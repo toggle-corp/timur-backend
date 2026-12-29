@@ -132,6 +132,18 @@ class TaskType(UserResourceTypeMixin):
         return await info.context.dl.track.load_contract.load(root.contract_id)
 
 
+@type_scope(ApiTokenScope.TIME_ENTRY_READ)
+@strawberry_django.type(TimeEntry)
+class TimeEntryBillingType:
+    is_billable: strawberry.auto
+    duration_adjustment: TimeDuration | None = strawberry_django.field(
+        description="Minutes added to or removed from the duration when reporting",
+    )
+    billed_contract_id: strawberry.ID | None = strawberry_django.field(
+        description="The contract the client is billed for; null when it is the contract of the task",
+    )
+
+
 # FIXME: Do not extend ClientIdMixin later and define client_id as strawberry.auto
 @type_scope(ApiTokenScope.MY_TIME_ENTRY_READ)
 @strawberry_django.type(TimeEntry)
@@ -143,10 +155,6 @@ class TimeEntryType(ClientIdMixin):
     start_time: strawberry.auto
     created_at: strawberry.auto
     duration: TimeDuration | None
-    duration_adjustment: TimeDuration | None = strawberry_django.field(
-        description="Minutes added to or removed from the duration when reporting",
-    )
-    is_billable: strawberry.auto
 
     status = enum_field(TimeEntry.status)
     status_display = enum_display_field(TimeEntry.status)
@@ -166,6 +174,12 @@ class TimeEntryType(ClientIdMixin):
     @strawberry_django.field
     async def task(self, root: TimeEntry, info: Info) -> TaskType:
         return await info.context.dl.track.load_task.load(root.task_id)
+
+    @strawberry_django.field(description="Null for users who can't manage all time entries, also on their own entries")
+    async def billing(self, root: TimeEntry, info: Info) -> TimeEntryBillingType | None:
+        viewer = typing.cast("User", info.context.request.user)
+        allowed = await info.context.dl.track.load_manages_time_entries.load(viewer)
+        return typing.cast("TimeEntryBillingType", root) if allowed else None
 
 
 # Change batch types are tagged NO_SCOPE: they are only reachable through the batch mutations (the write scope of

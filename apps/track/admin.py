@@ -192,6 +192,7 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
         "duration",
         "duration_adjustment",
         "is_billable",
+        "billed_contract",
     )
     list_filter = (
         ("date", DateRangeQuickSelectListFilterBuilder()),
@@ -200,12 +201,14 @@ class TimeEntryAdmin(ClientIdAdminMixin, DjangoQLSearchMixin, VersionAdmin):
         "is_billable",
         AutocompleteFilterFactory("Project", "task__contract__project"),
         AutocompleteFilterFactory("Contract", "task__contract"),
+        AutocompleteFilterFactory("Billed contract", "billed_contract"),
         AutocompleteFilterFactory("Task", "task"),
         AutocompleteFilterFactory("User", "user"),
     )
     autocomplete_fields = (
         "user",
         "task",
+        "billed_contract",
     )
     list_display = (
         "get_contract",

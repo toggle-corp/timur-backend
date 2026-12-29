@@ -225,10 +225,11 @@ mutation PlanTimeEntryBatch($data: TimeEntryBatchPlanInput!) {
 }
 ```
 
-- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes) and `startTime` are optional. `startTime` is stored without a time zone: an offset (`10:00:00+05:45`) is dropped, and the item's `after` holds `10:00:00`.
-- `update`: the entry `id` plus the fields to change. Fields left out keep their value. `null` clears `type`, `duration` or `startTime`, and sets `description` to an empty string. The owner (`user`) and `clientId` can't change. To move an entry to another user, delete it and create a new one.
+- `create`: `user`, `task`, `date`, `status` and `clientId` are required. `type`, `description`, `duration` (minutes), `startTime` and `billedContract` are optional. `startTime` is stored without a time zone: an offset (`10:00:00+05:45`) is dropped, and the item's `after` holds `10:00:00`.
+- `update`: the entry `id` plus the fields to change. Fields left out keep their value. `null` clears `type`, `duration`, `startTime` or `billedContract`, and sets `description` to an empty string. The owner (`user`) and `clientId` can't change. To move an entry to another user, delete it and create a new one.
 - `delete`: the entry `id`.
 - `restore`: the `itemId` of a delete item (see [Restore](#restore)).
+- `billedContract` is the contract the client is billed for. Leave it out when that is the contract of the task. Read it with `billing { isBillable durationAdjustment billedContractId }` on a time entry: `billing` is `null` for users who can't manage all time entries.
 
 Items are validated with the same rules as the owner's own edits: the task and user must exist, `status` is required on create, `duration` is between 0 and 32767 minutes, and `duration` can't be cleared while the entry has a duration adjustment.
 
@@ -472,7 +473,8 @@ Time entry:
   "startTime": null,
   "clientId": "01JDZ3NDEKTSV4RRFFQ69G5FAV",
   "durationAdjustment": null,
-  "isBillable": true
+  "isBillable": true,
+  "billedContract": null
 }
 ```
 

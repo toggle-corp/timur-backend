@@ -10,9 +10,11 @@ from strawberry.dataloader import DataLoader
 
 from apps.common.dataloaders import load_model_objects
 
-from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task
+from .models import MANAGE_ALL_TIME_ENTRIES_PERM, ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task
 
 if typing.TYPE_CHECKING:
+    from apps.user.models import User
+
     from .types import ChangeBatchItemType, ContractChangeType, ContractType, TaskType
 
 
@@ -101,6 +103,10 @@ def load_adjusted_hours(keys: list[int]) -> list[float | None]:
     return [_map.get(key) for key in keys]
 
 
+def load_manages_time_entries(keys: list["User"]) -> list[bool]:
+    return [user.is_superuser or user.has_perm(MANAGE_ALL_TIME_ENTRIES_PERM) for user in keys]
+
+
 @dataclasses.dataclass
 class ProjectHours:
     """
@@ -171,3 +177,7 @@ class TrackDataLoader:
     @cached_property
     def load_project_hours(self):
         return DataLoader(load_fn=sync_to_async(load_project_hours))
+
+    @cached_property
+    def load_manages_time_entries(self):
+        return DataLoader(load_fn=sync_to_async(load_manages_time_entries))

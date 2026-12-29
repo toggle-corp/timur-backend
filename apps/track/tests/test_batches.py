@@ -473,6 +473,7 @@ class TestPlanBatch(BatchTestCase):
                     "clientId": client_id,
                     "durationAdjustment": None,
                     "isBillable": True,
+                    "billedContract": None,
                 },
             },
             {
@@ -667,6 +668,25 @@ class TestApplyBatch(BatchTestCase):
         response = self.apply(batch.pk)
         assert response["ok"] is False
         assert response["errors"][0]["messages"] == ["The batch is applied. Only a planned batch can be applied."]
+
+    def test_billed_contract(self):
+        contract = self.gID(self.task_2.contract_id)
+        create_item = self.create_item(billedContract=contract)
+        batch = self.plan_ok(
+            [create_item, {"update": {"id": self.gID(self.entry.pk), "billedContract": contract}}],
+        )
+        assert self.apply(batch.pk)["ok"] is True
+        created = TimeEntry.objects.get(user=self.user, client_id=create_item["create"]["clientId"])
+        self.entry.refresh_from_db()
+        assert (created.billed_contract, self.entry.billed_contract) == (self.task_2.contract, self.task_2.contract)
+
+        batch = self.plan_ok([{"update": {"id": self.gID(self.entry.pk), "billedContract": None}}])
+        assert self.apply(batch.pk)["ok"] is True
+        self.entry.refresh_from_db()
+        assert self.entry.billed_contract is None
+
+        response = self.plan([{"update": {"id": self.gID(self.entry.pk), "billedContract": "999999"}}])
+        assert [(error["index"], error["field"]) for error in response["errors"]] == [(0, "billedContract")]
 
     def assert_failed_and_unchanged(self, batch: ChangeBatch, response: dict, expected_errors: list[dict]):
         assert response["ok"] is False

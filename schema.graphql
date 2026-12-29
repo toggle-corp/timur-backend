@@ -1677,6 +1677,7 @@ input TimeEntryBatchCreateInput {
   description: String
   duration: TimeDuration
   startTime: Time
+  billedContract: ID
 }
 
 input TimeEntryBatchDeleteInput {
@@ -1710,6 +1711,19 @@ input TimeEntryBatchUpdateInput {
   status: TimeEntryStatusEnum
   duration: TimeDuration
   startTime: Time
+  billedContract: ID
+}
+
+type TimeEntryBillingType {
+  isBillable: Boolean!
+
+  """Minutes added to or removed from the duration when reporting"""
+  durationAdjustment: TimeDuration
+
+  """
+  The contract the client is billed for; null when it is the contract of the task
+  """
+  billedContractId: ID
 }
 
 input TimeEntryBulkCreateInput {
@@ -1816,10 +1830,6 @@ type TimeEntryType implements ClientIdMixin {
   startTime: Time
   createdAt: DateTime!
   duration: TimeDuration
-
-  """Minutes added to or removed from the duration when reporting"""
-  durationAdjustment: TimeDuration
-  isBillable: Boolean!
   status: TimeEntryStatusEnum!
   statusDisplay: String!
   type: TimeEntryTypeEnum
@@ -1827,6 +1837,11 @@ type TimeEntryType implements ClientIdMixin {
   description: String
   user: UserType!
   task: TaskType!
+
+  """
+  Null for users who can't manage all time entries, also on their own entries
+  """
+  billing: TimeEntryBillingType
 }
 
 type TimeEntryTypeBulkMutationResponseType {

@@ -277,9 +277,18 @@ class TimeEntry(models.Model):
         ),
     )
     is_billable = models.BooleanField(default=True)
+    billed_contract = models.ForeignKey(
+        Contract,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text=_("The contract the client is billed for. Empty when it is the contract of the task."),
+    )
 
     user_id: int
     task_id: int
+    billed_contract_id: int | None
 
     class Meta:  # type: ignore[reportIncompatibleVariab]
         verbose_name = _("time entry")

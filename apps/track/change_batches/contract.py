@@ -139,18 +139,20 @@ class ContractChangeHandler(ArchivableChangeHandler):
     @typing.override
     def dependents(self, target_ids: list[int]) -> dict[int, list[Dependents]]:
         """
-        The referencing rows, and the time entries of the contract's tasks
+        The referencing rows, with the time entries of the contract's tasks among the time entries billed to it
         """
-        time_entry_counts = (
-            TimeEntry.objects.filter(task__contract__in=target_ids)
-            .order_by()
-            .values("task__contract")
-            .annotate(count=models.Count("pk"))
-            .values_list("task__contract", "count")
-        )
+        time_entry_counts: collections.Counter[int] = collections.Counter()
+        billed_elsewhere = TimeEntry.objects.exclude(task__contract=models.F("billed_contract"))
+        for field, queryset in (("task__contract", TimeEntry.objects), ("billed_contract", billed_elsewhere)):
+            rows = queryset.filter(**{f"{field}__in": target_ids}).order_by().values(field)
+            time_entry_counts.update(dict(rows.annotate(count=models.Count("pk")).values_list(field, "count")))
+        others = {
+            contract_id: [item for item in items if item.model is not TimeEntry]
+            for contract_id, items in super().dependents(target_ids).items()
+        }
         return merge_dependents(
-            super().dependents(target_ids),
-            {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts},
+            others,
+            {contract_id: [Dependents(TimeEntry, count)] for contract_id, count in time_entry_counts.items()},
         )
 
     @staticmethod

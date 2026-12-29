@@ -144,6 +144,7 @@ class TimeEntryBatchCreateSerializer(BatchSerializerMixin, TimeEntrySerializer):
         fields = (
             "user",
             *TimeEntrySerializer.Meta.fields,
+            "billed_contract",
         )
 
     def validate_client_id(self, client_id: str) -> str:
@@ -180,6 +181,7 @@ class TimeEntryBatchUpdateSerializer(BatchSerializerMixin, TimeEntrySerializer):
             "status",
             "duration",
             "start_time",
+            "billed_contract",
         )
         extra_kwargs = {
             "task": {"required": False},

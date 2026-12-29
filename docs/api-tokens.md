@@ -105,7 +105,7 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `event:write` | `planEventBatch`, and `applyChangeBatch` / `discardChangeBatch` for event batches. Includes `event:read` |
 | `quote:read` | Stand-up quotes (`quotes`, `QuoteType`) |
 | `quote:write` | `planQuoteBatch`, and `applyChangeBatch` / `discardChangeBatch` for quote batches. Includes `quote:read` |
-| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
+| `time_entry:read` | Every user's time entries (`timeEntries`, paginated) and their grouped sums (`timeEntryAggregates`). Also the `billing` of time entries, for users who can manage all of them. Includes `my_time_entry:read`, the scope of `TimeEntryType` and `TimeEntryAggregateRowType`. With only `track.view_all_time_entries`, the user reads the sums and not `timeEntries` |
 | `time_entry:write` | `planTimeEntryBatch`, and `applyChangeBatch` / `discardChangeBatch` for time entry batches. Includes `time_entry:read` |
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |

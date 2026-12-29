@@ -40,10 +40,11 @@ class TimeEntryChangeHandler(ChangeHandler):
         "status": "status",
         "duration": "duration",
         "startTime": "start_time",
+        "billedContract": "billed_contract",
         "clientId": "client_id",
     }
     # The serializer checks these, and existing entries may hold client ids that aren't ULIDs
-    clean_exclude = ("user", "task", "client_id")
+    clean_exclude = ("user", "task", "billed_contract", "client_id")
     client_id_used_message = "The user already has a time entry with this client id."
 
     @typing.override
@@ -60,6 +61,7 @@ class TimeEntryChangeHandler(ChangeHandler):
             "clientId": instance.client_id,
             "durationAdjustment": instance.duration_adjustment,
             "isBillable": instance.is_billable,
+            "billedContract": str(instance.billed_contract_id) if instance.billed_contract_id is not None else None,
         }
 
     @typing.override
