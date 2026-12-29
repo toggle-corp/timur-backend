@@ -17,7 +17,7 @@ from apps.project import admin as project_admin
 from apps.project.factories import ClientFactory, ContractorFactory, ProjectFactory
 from apps.project.models import Deadline, ProjectRepository
 from apps.track.factories import ContractFactory, TaskFactory, TimeEntryFactory
-from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, Task, TimeEntry
+from apps.track.models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 from apps.user.factories import UserFactory, group_member
 from apps.user.groups import PROJECT_MANAGER, QUOTE_MANAGER
 from main.tests import TestCase
@@ -261,8 +261,10 @@ class TestTaskAndContractAdminClientId(TestCase):
                 "project": self.project.pk,
                 "tasks-TOTAL_FORMS": 0,
                 "tasks-INITIAL_FORMS": 0,
-                "changes-TOTAL_FORMS": 0,
-                "changes-INITIAL_FORMS": 0,
+                "hours_moved_in-TOTAL_FORMS": 0,
+                "hours_moved_in-INITIAL_FORMS": 0,
+                "hours_moved_out-TOTAL_FORMS": 0,
+                "hours_moved_out-INITIAL_FORMS": 0,
             }
         else:
             data = {"name": "Review", "contract": self.contract.pk}
@@ -289,6 +291,54 @@ class TestTaskAndContractAdminClientId(TestCase):
             assert response.status_code == 302, response.content
             created = model_class.objects.get(client_id=client_id)
             assert (created.created_by, created.modified_by) == (self.superuser, self.superuser)
+
+    def test_hours_move_between_contracts(self):
+        url = reverse("admin:track_contract_change", args=[self.contract.pk])
+        other = ContractFactory.create(
+            project=self.project,
+            actual_hours=50,
+            created_by=self.superuser,
+            modified_by=self.superuser,
+        )
+        move = {
+            "hours_moved_out-TOTAL_FORMS": 1,
+            "hours_moved_out-0-from_contract": self.contract.pk,
+            "hours_moved_out-0-to_contract": other.pk,
+            "hours_moved_out-0-date": "2026-08-15",
+            "hours_moved_out-0-hours": 20,
+            "hours_moved_out-0-description": "Testing moved to the next phase",
+        }
+        for invalid in ({"hours_moved_out-0-to_contract": self.contract.pk}, {"hours_moved_out-0-hours": -20}):
+            response = self.client.post(url, self.form_data("contract", actual_hours=100, **{**move, **invalid}))
+            assert response.status_code == 200, invalid
+            assert not ContractChange.objects.exists()
+
+        response = self.client.post(url, self.form_data("contract", actual_hours=100, **move))
+        assert response.status_code == 302, response.content
+        change = ContractChange.objects.get()
+        assert (change.from_contract, change.to_contract, change.hours) == (self.contract, other, 20)
+        assert change.created_by == self.superuser
+        for contract, adjusted in ((self.contract, "80.0"), (other, "70.0")):
+            response = self.client.get(reverse("admin:track_contract_change", args=[contract.pk]))
+            self.assertContains(response, f'<div class="readonly">{adjusted}</div>')
+
+    def test_a_new_contract_with_hours_moved_in(self):
+        response = self.client.post(
+            reverse("admin:track_contract_add"),
+            self.form_data(
+                "contract",
+                client_id=str(ULID()),
+                **{
+                    "hours_moved_in-TOTAL_FORMS": 1,
+                    "hours_moved_in-0-from_contract": self.contract.pk,
+                    "hours_moved_in-0-date": "2026-08-15",
+                    "hours_moved_in-0-hours": 20,
+                    "hours_moved_in-0-description": "Testing moved to the next phase",
+                },
+            ),
+        )
+        assert response.status_code == 302, response.content
+        assert ContractChange.objects.get().from_contract == self.contract
 
     def test_client_id_read_only_on_change(self):
         task = TaskFactory.create(contract=self.contract, created_by=self.superuser, modified_by=self.superuser)

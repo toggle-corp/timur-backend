@@ -2,7 +2,7 @@ import datetime
 import typing
 
 from django.core.exceptions import ValidationError
-from django.core.validators import RegexValidator
+from django.core.validators import MinValueValidator, RegexValidator
 from django.db import models
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -44,10 +44,11 @@ class Contract(UserResource):
     status = models.PositiveSmallIntegerField(choices=Status.choices, null=True, blank=True)
     start_date = models.DateField(null=True, blank=True)
     end_date = models.DateField(null=True, blank=True)
-    contracted_hours = models.FloatField(
+    actual_hours = models.FloatField(
         null=True,
         blank=True,
-        help_text=_("Hours agreed with the client, when they differ from the estimate."),
+        validators=[MinValueValidator(0)],
+        help_text=_("Hours in the signed contract. Hours moved later go in the hour changes, not here."),
     )
     is_catch_all = models.BooleanField(
         default=False,
@@ -100,22 +101,68 @@ class Contract(UserResource):
             raise ValidationError({"end_date": _("The end date can't be before the start date.")})
 
 
+SAME_CONTRACT_MESSAGE = _("Hours can't move from a contract to itself.")
+
+
 class ContractChange(UserResource):
-    """A change to the hours of a contract: what was added or removed, when and why."""
+    """
+    Hours moved from one contract to another. Without a `from_contract` the client added the hours, without a
+    `to_contract` the client removed them.
+    """
 
-    contract = models.ForeignKey(Contract, on_delete=models.CASCADE, related_name="changes")
+    from_contract = models.ForeignKey(
+        Contract,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="hours_moved_out",
+        help_text=_("Empty when the client added the hours."),
+    )
+    to_contract = models.ForeignKey(
+        Contract,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="hours_moved_in",
+        help_text=_("Empty when the client removed the hours."),
+    )
     date = models.DateField()
-    hours = models.FloatField(help_text=_("Hours added (positive) or removed (negative)."))
-    reason = models.TextField()
+    hours = models.FloatField()
+    description = models.TextField()
 
-    contract_id: int
+    from_contract_id: int | None
+    to_contract_id: int | None
 
     class Meta:  # type: ignore [reportIncompatibleVariableOverride]
         ordering = ("date", "id")
+        constraints = [
+            models.CheckConstraint(
+                name="contract_change_has_a_contract",
+                check=models.Q(from_contract__isnull=False) | models.Q(to_contract__isnull=False),
+                violation_error_message=_("Set the contract the hours come from, the one they go to, or both."),
+            ),
+            models.CheckConstraint(
+                name="contract_change_between_two_contracts",
+                check=~models.Q(from_contract=models.F("to_contract")),
+                violation_error_message=SAME_CONTRACT_MESSAGE,
+            ),
+            models.CheckConstraint(
+                name="contract_change_positive_hours",
+                check=models.Q(hours__gt=0),
+                violation_error_message=_("Hours have to be more than 0. The contracts give the direction."),
+            ),
+        ]
 
     @typing.override
     def __str__(self):
-        return f"{self.date}: {self.hours:+g} h"
+        return f"{self.date}: {self.hours:g} h"
+
+    @typing.override
+    def clean(self):
+        super().clean()
+        # An admin inline leaves its own contract out of the check of the constraint
+        if self.from_contract is not None and self.from_contract == self.to_contract:
+            raise ValidationError(SAME_CONTRACT_MESSAGE)
 
 
 # The file name of an epic in the scoping repository starts with this code, e.g. E05-average-household-size.md

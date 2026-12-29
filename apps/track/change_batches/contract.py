@@ -42,7 +42,7 @@ from .dependents import Dependents, merge_dependents
 # Fields that a batch item can't set and a restore keeps as they are: snapshot key -> model field
 RESTORE_FIELDS = {
     "slug": "slug",
-    "contractedHours": "contracted_hours",
+    "actualHours": "actual_hours",
     "isCatchAll": "is_catch_all",
     "scope": "scope",
     "outOfScope": "out_of_scope",

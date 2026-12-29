@@ -3,6 +3,7 @@ import typing
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 
 from apps.api_token.scopes import ApiTokenScope
 from apps.api_token.tests.test_scopes import ScopeTestCase
@@ -42,10 +43,11 @@ CONTRACT = """
           status
           startDate
           endDate
-          contractedHours
+          actualHours
+          adjustedHours
           slug
           scopingFolder
-          changes { date hours reason }
+          changes { fromContractId toContractId date hours description }
           scope
           definitionOfDone
         }
@@ -88,16 +90,16 @@ class TestProjectAndContractContext(ScopeTestCase):
             status=Contract.Status.ACTIVE,
             start_date=datetime.date(2026, 1, 1),
             end_date=datetime.date(2026, 6, 30),
-            contracted_hours=400,
+            actual_hours=400,
             slug="app2026",
             scope="The booking flow",
             **ur,
         )
         ContractChange.objects.create(
-            contract=cls.contract,
+            to_contract=cls.contract,
             date=datetime.date(2026, 3, 1),
             hours=40,
-            reason="Payment provider added",
+            description="Payment provider added",
             **ur,
         )
 
@@ -111,9 +113,18 @@ class TestProjectAndContractContext(ScopeTestCase):
         assert (project["stack"], project["risks"]) == ("Django, React", "One person knows the deploys")
         contract = self.query_check(CONTRACT, variables={"pk": self.gID(self.contract.pk)})["data"]["private"]["contract"]
         assert (contract["kind"], contract["status"]) == ("FIXED_PRICE", "ACTIVE")
-        assert (contract["startDate"], contract["endDate"], contract["contractedHours"]) == ("2026-01-01", "2026-06-30", 400)
+        assert (contract["startDate"], contract["endDate"]) == ("2026-01-01", "2026-06-30")
+        assert (contract["actualHours"], contract["adjustedHours"]) == (400, 440)
         assert (contract["slug"], contract["scopingFolder"]) == ("app2026", "acme/booking/app2026")
-        assert contract["changes"] == [{"date": "2026-03-01", "hours": 40, "reason": "Payment provider added"}]
+        assert contract["changes"] == [
+            {
+                "fromContractId": None,
+                "toContractId": self.gID(self.contract.pk),
+                "date": "2026-03-01",
+                "hours": 40,
+                "description": "Payment provider added",
+            },
+        ]
         assert (contract["scope"], contract["definitionOfDone"]) == ("The booking flow", None)
 
     def test_internal_clients_are_flagged(self):
@@ -236,6 +247,63 @@ class TestValidation(ScopeTestCase):
             project.save(update_fields=["slug"])
             content = self.token_query(query, [S.PROJECT_READ], variables)
             assert content["data"]["private"]["contract"] == {"scopingFolder": expected}
+
+    def test_adjusted_hours(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        project = self.task.contract.project
+        first, second = ContractFactory.create_batch(2, project=project, actual_hours=100, total_estimated_hours=90, **ur)
+        no_hours, no_changes = ContractFactory.create_batch(2, project=project, total_estimated_hours=90, **ur)
+        Contract.objects.filter(pk=no_changes.pk).update(actual_hours=0)
+        for from_contract, to_contract, hours in (
+            (first, second, 20.1),
+            (first, no_hours, 10),
+            (second, None, 5),
+            (None, first, 0.2),
+        ):
+            ContractChange.objects.create(
+                from_contract=from_contract,
+                to_contract=to_contract,
+                date=datetime.date(2026, 8, 15),
+                hours=hours,
+                description="Moved",
+                **ur,
+            )
+        query = """
+            query ($pk: ID!) {
+              private {
+                contract(pk: $pk) { actualHours adjustedHours totalEstimatedHours changes { hours } }
+              }
+            }
+        """
+        for contract, actual, adjusted, changes in (
+            (first, 100, 70.1, [20.1, 10, 0.2]),
+            (second, 100, 115.1, [20.1, 5]),
+            # Hours can't be adjusted before the signed hours are known
+            (no_hours, None, None, [10]),
+            (no_changes, 0, 0, []),
+        ):
+            content = self.token_query(query, [S.PROJECT_READ], {"pk": self.gID(contract.pk)})
+            assert content["data"]["private"]["contract"] == {
+                "actualHours": actual,
+                "adjustedHours": adjusted,
+                "totalEstimatedHours": 90,
+                "changes": [{"hours": hours} for hours in changes],
+            }
+
+    def test_hour_changes_need_two_different_contracts_and_positive_hours(self):
+        ur = dict(created_by=self.user, modified_by=self.user)
+        contract = self.task.contract
+        for values in (
+            dict(from_contract=None, to_contract=None, hours=5),
+            dict(from_contract=contract, to_contract=contract, hours=5),
+            dict(from_contract=contract, to_contract=None, hours=0),
+            dict(from_contract=None, to_contract=contract, hours=-5),
+        ):
+            change = ContractChange(date=datetime.date(2026, 8, 15), description="Moved", **values, **ur)
+            with pytest.raises(ValidationError):
+                change.full_clean()
+            with pytest.raises(IntegrityError), transaction.atomic():
+                change.save()
 
     def test_tasks_of_an_epic(self):
         ur = dict(created_by=self.user, modified_by=self.user)

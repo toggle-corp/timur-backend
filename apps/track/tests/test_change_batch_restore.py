@@ -482,7 +482,7 @@ class TestRestoreKeepsEveryField(RestoreTestCase):
             "status": Contract.Status.ACTIVE,
             "start_date": datetime.date(2026, 1, 1),
             "end_date": datetime.date(2026, 12, 31),
-            "contracted_hours": 120.5,
+            "actual_hours": 120.5,
             "is_catch_all": True,
             "scope": "Booking app",
             "out_of_scope": "Payments",

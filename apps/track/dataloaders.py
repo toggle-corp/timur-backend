@@ -77,9 +77,27 @@ def load_scoping_folder(keys: list[int]) -> list[str | None]:
 
 def load_contract_changes(keys: list[int]) -> list[list["ContractChangeType"]]:
     _map = defaultdict(list)
-    for obj in ContractChange.objects.filter(contract__in=keys):
-        _map[obj.contract_id].append(obj)
+    for obj in ContractChange.objects.filter(models.Q(from_contract__in=keys) | models.Q(to_contract__in=keys)):
+        for contract_id in (obj.from_contract_id, obj.to_contract_id):
+            _map[contract_id].append(obj)
     return [_map.get(key, []) for key in keys]
+
+
+def load_adjusted_hours(keys: list[int]) -> list[float | None]:
+    def moved(field: str) -> dict[int, float]:
+        rows = ContractChange.objects.filter(**{f"{field}__in": keys}).order_by().values(field)
+        return dict(rows.annotate(total=models.Sum("hours")).values_list(field, "total"))
+
+    moved_in, moved_out = moved("to_contract"), moved("from_contract")
+    _map = {
+        # Rounded, so that sums of floats don't show as 100.30000000000001
+        pk: round(actual_hours + moved_in.get(pk, 0) - moved_out.get(pk, 0), 2)
+        for pk, actual_hours in Contract.objects.filter(pk__in=keys, actual_hours__isnull=False).values_list(
+            "pk",
+            "actual_hours",
+        )
+    }
+    return [_map.get(key) for key in keys]
 
 
 class TrackDataLoader:
@@ -114,3 +132,7 @@ class TrackDataLoader:
     @cached_property
     def load_contract_changes(self):
         return DataLoader(load_fn=sync_to_async(load_contract_changes))
+
+    @cached_property
+    def load_adjusted_hours(self):
+        return DataLoader(load_fn=sync_to_async(load_adjusted_hours))

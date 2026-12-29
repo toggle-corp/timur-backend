@@ -42,11 +42,12 @@ class DailySummaryType:
 @strawberry_django.type(ContractChange)
 class ContractChangeType(UserResourceTypeMixin):
     id: strawberry.ID
-    contract_id: strawberry.ID
+    from_contract_id: strawberry.ID | None
+    to_contract_id: strawberry.ID | None
     date: strawberry.auto
     hours: strawberry.auto
 
-    reason = string_field(ContractChange.reason)
+    description = string_field(ContractChange.description)
 
     @staticmethod
     def get_queryset(_, queryset: models.QuerySet | None, info: Info):
@@ -63,7 +64,7 @@ class ContractType(UserResourceTypeMixin):
     client_id: strawberry.ID
     start_date: strawberry.auto
     end_date: strawberry.auto
-    contracted_hours: strawberry.auto
+    actual_hours: strawberry.auto
     is_catch_all: strawberry.auto
 
     name = string_field(Contract.name)
@@ -98,7 +99,13 @@ class ContractType(UserResourceTypeMixin):
     async def scoping_folder(self, root: Contract, info: Info) -> str | None:
         return await info.context.dl.track.load_scoping_folder.load(root.pk)
 
-    @strawberry_django.field(description="Changes to the contract's hours, oldest first")
+    @strawberry_django.field(
+        description="Actual hours, plus the hours moved in, minus the hours moved out; null without actual hours",
+    )
+    async def adjusted_hours(self, root: Contract, info: Info) -> float | None:
+        return await info.context.dl.track.load_adjusted_hours.load(root.pk)
+
+    @strawberry_django.field(description="Hours moved in or out of the contract, oldest first")
     async def changes(self, root: Contract, info: Info) -> list[ContractChangeType]:
         return await info.context.dl.track.load_contract_changes.load(root.pk)
 

@@ -510,10 +510,11 @@ type ContractChangeType implements UserResourceTypeMixin {
   createdBy: UserType!
   modifiedBy: UserType!
   id: ID!
-  contractId: ID!
+  fromContractId: ID
+  toContractId: ID
   date: Date!
   hours: Float!
-  reason: String!
+  description: String!
 }
 
 input ContractFilter {
@@ -559,7 +560,7 @@ type ContractType implements UserResourceTypeMixin {
   clientId: ID!
   startDate: Date
   endDate: Date
-  contractedHours: Float
+  actualHours: Float
   isCatchAll: Boolean!
   name: String!
   description: String
@@ -583,7 +584,12 @@ type ContractType implements UserResourceTypeMixin {
   """
   scopingFolder: String
 
-  """Changes to the contract's hours, oldest first"""
+  """
+  Actual hours, plus the hours moved in, minus the hours moved out; null without actual hours
+  """
+  adjustedHours: Float
+
+  """Hours moved in or out of the contract, oldest first"""
   changes: [ContractChangeType!]!
 }
 

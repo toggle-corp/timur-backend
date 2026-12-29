@@ -427,7 +427,7 @@ A `restore` item re-creates a record that a delete item of an applied batch remo
 - The restore item has `targetId` set to the restored id, `restoresItemId` set to the delete item, and `after` set to the restored values. The delete item then shows the restore item as `restoredByItemId`.
 - A creator who no longer exists is replaced by the user who applies the batch.
 - Deletes applied before restores existed stored fewer values. Restoring one of them sets `createdBy` to the user who plans the restore, `createdAt` to the planning time, and a new `clientId` when the delete item has none. The restore item's `after` shows these values, and apply uses them.
-- Contracts also keep their slug, kind, status, dates, contracted hours, catch-all flag and context text, and tasks their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`; the same goes for moving a contract to another project). A task comes back without its repository when that was deleted, or is not of the contract's project.
+- Contracts also keep their slug, kind, status, dates, actual hours, catch-all flag and context text, and tasks their repository. A contract isn't restored while another contract of its project has the slug (error on `slug`; the same goes for moving a contract to another project). A task comes back without its repository when that was deleted, or is not of the contract's project.
 - Events and deadlines come back without their Google Calendar event id: the sync inserts their event again, and gets the deleted event back when it had the row's own event id (see [Google Calendar](#google-calendar)).
 
 To list the deletes that can still be restored:

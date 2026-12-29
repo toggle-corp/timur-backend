@@ -379,7 +379,10 @@ class TestEveryAdminPageForGroupMembers(TestCase):
 
     def test_project_manager_edits_the_inlines_of_projects_and_contracts(self):
         self.client.force_login(group_member(PROJECT_MANAGER))
-        for model, prefixes in ((Project, {"repositories", "slack_channels"}), (Contract, {"changes", "tasks"})):
+        for model, prefixes in (
+            (Project, {"repositories", "slack_channels"}),
+            (Contract, {"hours_moved_in", "hours_moved_out", "tasks"}),
+        ):
             response = self.client.get(reverse(url_name(model, "change"), args=[self.objects[model].pk]))
             formsets = [inline.formset for inline in response.context["inline_admin_formsets"]]
             assert {formset.prefix for formset in formsets} == prefixes

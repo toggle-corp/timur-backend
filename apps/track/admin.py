@@ -21,6 +21,7 @@ from apps.common.admin import (
 from utils.ulid import validate_ulid
 
 from .change_batches import managed_kinds
+from .dataloaders import load_adjusted_hours
 from .models import ChangeBatch, ChangeBatchItem, Contract, ContractChange, Task, TimeEntry
 
 if typing.TYPE_CHECKING:
@@ -36,8 +37,23 @@ class ContractTaskInline(UserResourceTabularInline):
     readonly_fields = ("client_id",)
 
 
-class ContractChangeInline(UserResourceTabularInline):
+class HoursMovedInInline(UserResourceTabularInline):
     model = ContractChange
+    fk_name = "to_contract"
+    fields = ("from_contract", "date", "hours", "description")
+    autocomplete_fields = ("from_contract",)
+    verbose_name = "hours moved in"
+    verbose_name_plural = "Hours moved in"
+    extra = 0
+
+
+class HoursMovedOutInline(UserResourceTabularInline):
+    model = ContractChange
+    fk_name = "from_contract"
+    fields = ("to_contract", "date", "hours", "description")
+    autocomplete_fields = ("to_contract",)
+    verbose_name = "hours moved out"
+    verbose_name_plural = "Hours moved out"
     extra = 0
 
 
@@ -57,7 +73,12 @@ class ContractAdmin(ClientIdAdminMixin, VersionAdmin, UserResourceAdmin):
     )
     autocomplete_fields = ("project",)
     list_display = ("name", "created_by", "get_project", "kind", "status", "start_date", "end_date", "is_archived")
-    inlines = [ContractChangeInline, ContractTaskInline]
+    inlines = [HoursMovedInInline, HoursMovedOutInline, ContractTaskInline]
+    readonly_fields = ("adjusted_hours",)
+
+    @admin.display(description="Adjusted hours")
+    def adjusted_hours(self, obj: Contract) -> float | None:
+        return load_adjusted_hours([obj.pk])[0]
 
     @typing.override
     def get_readonly_fields(self, *args, **kwargs):
