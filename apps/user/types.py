@@ -1,4 +1,5 @@
 import datetime
+import typing
 
 import strawberry
 import strawberry_django
@@ -15,6 +16,21 @@ from utils.strawberry.enums import enum_display_field, enum_field
 from utils.strawberry.types import string_field
 
 from .models import User
+
+
+def can_view_context(viewer, user: User) -> bool:
+    """The person themself, and people with the permission to view other users' context."""
+    return viewer.is_authenticated and (viewer.pk == user.pk or viewer.has_perm("user.view_user_context"))
+
+
+@type_scope(ApiTokenScope.PEOPLE_CONTEXT_READ)
+@strawberry_django.type(User)
+class UserContextType:
+    focus_areas = string_field(User.focus_areas)
+    skills = string_field(User.skills)
+    growing_into = string_field(User.growing_into)
+    responsibilities = string_field(User.responsibilities)
+    notes = string_field(User.notes)
 
 
 @type_scope(ApiTokenScope.USER_READ)
@@ -51,25 +67,13 @@ class UserBaseType:
     ) -> JournalWorkFromHomeTypeEnum | None:  # type: ignore[reportInvalidTypeForm]
         return await info.context.dl.journal.load_user_work_from_home_today.load(user.pk)
 
-
-PEOPLE_CONTEXT = field_scope(ApiTokenScope.PEOPLE_CONTEXT_READ)
-
-
-def can_view_context(viewer, user: User) -> bool:
-    """The person themself, and people with the permission to view other users' context."""
-    return viewer.is_authenticated and (viewer.pk == user.pk or viewer.has_perm("user.view_user_context"))
-
-
-def context_field(name: str):
-    """A context text field of the user: None for viewers who may not see it, and for an empty value."""
-
-    async def resolver(root: strawberry.Parent[User], info: Info) -> str | None:
-        viewer = info.context.request.user
-        allowed = await sync_to_async(can_view_context)(viewer, root)
-        return (getattr(root, name) or None) if allowed else None
-
-    resolver.__name__ = name
-    return strawberry.field(resolver=resolver, metadata=PEOPLE_CONTEXT)
+    @strawberry.field(
+        description="Null for users who are not the person and can't view the context of others",
+        metadata=field_scope(ApiTokenScope.PEOPLE_CONTEXT_READ),
+    )
+    async def context(self, user: strawberry.Parent[User], info: Info) -> UserContextType | None:
+        allowed = await sync_to_async(can_view_context)(info.context.request.user, user)
+        return typing.cast("UserContextType", user) if allowed else None
 
 
 @type_scope(ApiTokenScope.USER_READ)
@@ -86,12 +90,6 @@ class UserType(UserBaseType):
     def birthday(self, user: strawberry.Parent[User]) -> str | None:
         return user.birthday and f"{user.birthday:%m-%d}"
 
-    focus_areas = context_field("focus_areas")
-    skills = context_field("skills")
-    growing_into = context_field("growing_into")
-    responsibilities = context_field("responsibilities")
-    notes = context_field("notes")
-
 
 @type_scope(ScopeTag.ROOT)
 @strawberry_django.type(User)
@@ -100,12 +98,6 @@ class UserMeType(UserBaseType):
     email: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
     is_staff: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
     is_superuser: strawberry.auto = strawberry_django.field(metadata=field_scope(ScopeTag.NO_SCOPE))
-
-    focus_areas = context_field("focus_areas")
-    skills = context_field("skills")
-    growing_into = context_field("growing_into")
-    responsibilities = context_field("responsibilities")
-    notes = context_field("notes")
 
     @strawberry.field(metadata=field_scope(ApiTokenScope.JOURNAL_READ, ApiTokenScope.EVENT_READ))
     async def my_last_working_date(self) -> datetime.date:

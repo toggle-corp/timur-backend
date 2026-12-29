@@ -1917,6 +1917,19 @@ interface UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
+}
+
+type UserContextType {
+  focusAreas: String
+  skills: String
+  growingInto: String
+  responsibilities: String
+  notes: String
 }
 
 enum UserDepartmentTypeEnum {
@@ -1948,14 +1961,14 @@ type UserMeType implements UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
   email: String!
   isStaff: Boolean!
   isSuperuser: Boolean!
-  focusAreas: String
-  skills: String
-  growingInto: String
-  responsibilities: String
-  notes: String
   myLastWorkingDate: Date!
   loginExpire: DateTime
 }
@@ -1989,6 +2002,11 @@ type UserType implements UserBaseType {
   departmentDisplay: String
   leaveToday: JournalLeaveTypeEnum
   workFromHomeToday: JournalWorkFromHomeTypeEnum
+
+  """
+  Null for users who are not the person and can't view the context of others
+  """
+  context: UserContextType
   isActive: Boolean!
   joinedOn: Date
   leftOn: Date
@@ -1997,11 +2015,6 @@ type UserType implements UserBaseType {
 
   """Day and month of the birthday, as MM-DD"""
   birthday: String
-  focusAreas: String
-  skills: String
-  growingInto: String
-  responsibilities: String
-  notes: String
 }
 
 type UserTypeCountList {

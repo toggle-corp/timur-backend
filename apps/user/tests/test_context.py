@@ -15,12 +15,12 @@ USER = """
     query ($pk: ID!) {
       private {
         users(filters: { id: { exact: $pk } }) {
-          items { isActive joinedOn leftOn birthday skills focusAreas }
+          items { isActive joinedOn leftOn birthday context { skills focusAreas } }
         }
       }
     }
 """
-ME = "query { public { me { skills growingInto } } }"
+ME = "query { public { me { context { skills growingInto } } } }"
 
 
 class TestPeopleContext(ScopeTestCase):
@@ -51,12 +51,11 @@ class TestPeopleContext(ScopeTestCase):
             "joinedOn": None,
             "leftOn": None,
             "birthday": None,
-            "skills": "Django, PostGIS",
-            "focusAreas": "Helix",
+            "context": {"skills": "Django, PostGIS", "focusAreas": "Helix"},
         }
         assert self.person_as(self.manager) == expected
         assert self.person_as(self.person) == expected
-        assert self.person_as(self.user) == {**expected, "skills": None, "focusAreas": None}
+        assert self.person_as(self.user) == {**expected, "context": None}
 
     def test_people_who_left(self):
         leaver = self.person_as(self.user, self.leaver)
@@ -97,7 +96,8 @@ class TestPeopleContext(ScopeTestCase):
 
     def test_me_shows_my_own_context(self):
         self.force_login(self.person)
-        assert self.query_check(ME)["data"]["public"]["me"] == {"skills": "Django, PostGIS", "growingInto": None}
+        me = self.query_check(ME)["data"]["public"]["me"]
+        assert me == {"context": {"skills": "Django, PostGIS", "growingInto": None}}
 
     def test_tokens_need_the_people_context_scope(self):
         self.user.user_permissions.add(Permission.objects.get(codename="view_user_context"))
@@ -106,4 +106,4 @@ class TestPeopleContext(ScopeTestCase):
         assert "missing scope: people_context:read" in self.error_messages(content)
         content = self.token_query(USER, [S.USER_READ, S.PEOPLE_CONTEXT_READ], variables)
         assert "errors" not in content
-        assert content["data"]["private"]["users"]["items"][0]["skills"] == "Django, PostGIS"
+        assert content["data"]["private"]["users"]["items"][0]["context"]["skills"] == "Django, PostGIS"

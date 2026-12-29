@@ -110,7 +110,7 @@ Accepted risk: a client that reaches the app directly, without going through the
 | `change_audit:read` | The record of change batches (`changeBatches`, `changeBatchItems`), for the kinds the token's user can manage |
 | `leave:read` | Every user's leave and work-from-home days (`userAvailabilities`), without journal text |
 | `context:read` | Context text of projects and contracts: `ProjectType.stack`, `docsUrl`, `conventions`, `clientRoles`, `risks`, `notes`; `ContractType.scope`, `outOfScope`, `definitionOfDone`, `clientExpectations`, `notes`. Repositories, tech lead, project manager, contract kind, status, dates, contracted hours and changes need only `project:read` |
-| `people_context:read` | Context of people: `focusAreas`, `skills`, `growingInto`, `responsibilities`, `notes` on `UserType` and `me`. Your own always; other people's only with the `user.view_user_context` permission, else `null` |
+| `people_context:read` | Context of people: `context { focusAreas skills growingInto responsibilities notes }` on `UserType` and `me`. Your own always; other people's only with the `user.view_user_context` permission, else `null` |
 
 Some scopes only work when the token's user has a permission (superusers have them all). The Project Manager, Quote Manager and HR groups hold these permissions; [admin-access.md](admin-access.md) lists which group has which. The scopes can be picked at token creation by any user.
 
@@ -133,7 +133,7 @@ Some scopes only work when the token's user has a permission (superusers have th
 - Scopes are listed in `enums { ApiTokenScopes { key label description resource action resourceLabel resourceDescription } }`. `resource` is the part before `:` (e.g. `my_time_entry`) and `action` the part after (`read` or `write`), so clients can group read and write per resource.
 - New scopes are never added to existing tokens.
 - Existing tokens are migrated to `my_time_entry:*`: migration `api_token.0004_rename_time_entry_scopes` rewrites `time_entry:read` / `time_entry:write` on tokens created when those scopes meant your own time entries to `my_time_entry:read` / `my_time_entry:write`, and `all_time_entry:*` to `time_entry:*`.
-- `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`, the context fields need `people_context:read`).
+- `enums` needs no scope. `public { me }` works for any token, except fields that read other resources (`leaveToday` and `workFromHomeToday` need `journal:read`, `myLastWorkingDate` needs `journal:read` and `event:read`, `context` needs `people_context:read`).
 - Session only (token requests get an error):
   - token management: `myApiTokens`, `createApiToken`, `revokeApiToken`
   - session: `public.login`, `public.logout`, `me.loginExpire`
