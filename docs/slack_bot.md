@@ -177,6 +177,49 @@ reply. Per day it says the current value, who set it (you or another person in T
 time, or a link to the other thread, or unknown when there is no matching history), and links to the journal page
 of that date.
 
+## Availability: retry failed threads
+
+When the parser or Slack is down for longer than the automatic retries, runs end as **Failed** and the posts get
+`:timur-failed:`. Once the cause is fixed, process these threads again with
+`slack_availability_retry_failed`. It needs `SLACK_AVAILABILITY_MODE=live` to send.
+
+1. List the threads. This changes nothing:
+
+   ```bash
+   python manage.py slack_availability_retry_failed --since 2026-12-28T10:43
+   ```
+
+   `--since` is an ISO 8601 date or datetime, in the app timezone when it has no offset. The default is 24 hours ago.
+2. Process the `READY` threads, oldest first. This updates journals and sends reactions and replies:
+
+   ```bash
+   python manage.py slack_availability_retry_failed --since 2026-12-28T10:43 --send
+   ```
+
+3. Check each `HOLD` thread by hand. To process it anyway, pass its id (`--thread` can be repeated, and only these
+   threads run):
+
+   ```bash
+   python manage.py slack_availability_retry_failed --since 2026-12-28T10:43 --send --thread 12
+   ```
+
+A thread is read again in full, as of the earliest day it failed. A thread is on hold when that could overwrite
+something newer:
+
+| Hold | Check |
+|---|---|
+| a later run worked, but a day may be missing | The later run doesn't write days before its own. Is the earlier day in the journal? |
+| failed on several days | Open-ended leave or WFH is read as of the first failed day. Are the later days right after the run? |
+| the user has newer runs in other threads | This thread would win over them for the days both ask for |
+| days cleared by hand | The run would set these days again if the thread asks for them |
+
+`CHECK` lines are threads without any run: Celery is still retrying them, or their event was lost. The command
+doesn't process them.
+
+If a thread fails again, the command stops there and records nothing for it, so the next list shows it again.
+To process the threads after it, pass their ids with `--thread`. If only the Slack reply fails, the journal stays
+updated and the Celery worker sends the reply again.
+
 ## Availability: reactions
 
 Timur adds the seen reaction to each post it reads. When the run is done, it replaces it with one outcome
